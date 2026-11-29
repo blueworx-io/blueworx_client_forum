@@ -78,7 +78,7 @@ add_action(
 					$id     = wp_insert_post(
 						array(
 							'post_type'     => $parent ? 'product_variation' : 'product',
-							'post_status'   => 'publish',
+							'post_status'   => (string) ( $request->get_param( 'status' ) ?: 'publish' ),
 							'post_parent'   => $parent,
 							'post_title'    => (string) $request->get_param( 'title' ),
 							'post_password' => (string) $request->get_param( 'password' ),
@@ -99,6 +99,36 @@ add_action(
 					);
 
 					return array( 'id' => $id );
+				},
+			)
+		);
+	}
+);
+
+// POST epi-test/v1/sku-products-clear removes every product this support made,
+// and the lookup table, so the spec leaves the shared site as it found it. Other
+// specs count the products on the site.
+add_action(
+	'rest_api_init',
+	static function () {
+		register_rest_route(
+			'epi-test/v1',
+			'/sku-products-clear',
+			array(
+				'methods'             => 'POST',
+				'permission_callback' => static function () {
+					return current_user_can( 'manage_options' );
+				},
+				'callback'            => static function () {
+					global $wpdb;
+
+					$ids = $wpdb->get_col( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_sku'" );
+					foreach ( $ids as $id ) {
+						wp_delete_post( (int) $id, true );
+					}
+					$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}wc_product_meta_lookup" );
+
+					return array( 'removed' => count( $ids ) );
 				},
 			)
 		);

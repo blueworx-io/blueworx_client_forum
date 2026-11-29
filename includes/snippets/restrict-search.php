@@ -41,39 +41,80 @@ add_action(
  *
  * Reads WooCommerce's product lookup table, which holds every product and
  * variation SKU with an index on it. A code that starts with the term is the
- * answer, and that lookup uses the index. Only when nothing starts with it
- * does it look inside the codes, with spaces ignored on both sides because some
- * SKUs arrive from ePim with a stray space in them ("VSC-45577- SBRS"). That
- * still reads only the lookup table's SKUs, not the products. A variation's SKU
- * gives its parent product's id.
+ * answer; only when nothing starts with it does it look inside the codes. Spaces
+ * are ignored on both sides, because some SKUs arrive from ePim with a stray
+ * space in them ("VSC-45577- SBRS"). The first lookup still uses the index: it
+ * narrows to codes beginning with the same first letter, then ignores spaces.
+ * A variation's SKU gives its parent product's id. Only products the shop can
+ * show (published or private) are returned, so trashed and draft ones do not
+ * use up places.
+ *
+ * If the lookup table cannot be read (WooCommerce's table is missing), the
+ * SKUs are read from the product meta instead: slower, but it still finds them.
  *
  * @param string $term The search term, spaces already removed.
- * @return int[] Product ids, at most 500. Empty when nothing matches, or when
- *               WooCommerce's lookup table does not exist.
+ * @return int[] Product ids in id order, at most 5000.
  */
 function epi_product_ids_by_sku( $term ) {
 	global $wpdb;
 
-	$table  = $wpdb->prefix . 'wc_product_meta_lookup';
-	$select = "SELECT DISTINCT IF( p.post_parent > 0, p.post_parent, p.ID )
-		FROM {$table} AS l
-		INNER JOIN {$wpdb->posts} AS p ON p.ID = l.product_id";
-	$like   = $wpdb->esc_like( $term );
+	$like  = $wpdb->esc_like( $term );
+	$first = $wpdb->esc_like( function_exists( 'mb_substr' ) ? mb_substr( $term, 0, 1 ) : substr( $term, 0, 1 ) );
 
-	// A missing table (WooCommerce not installed) is an empty result, not an error on the page.
-	$suppress = $wpdb->suppress_errors( true );
-
-	// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Table names only, the term is prepared; a search reads the live lookup table.
-	$ids = $wpdb->get_col(
-		$wpdb->prepare( "{$select} WHERE l.sku LIKE %s LIMIT 500", $like . '%' )
+	$sources = array(
+		// WooCommerce's lookup table: indexed, one row per product or variation.
+		array(
+			"{$wpdb->prefix}wc_product_meta_lookup AS s INNER JOIN {$wpdb->posts} AS v ON v.ID = s.product_id",
+			's.sku',
+			'',
+		),
+		// Fallback: the SKU post meta itself.
+		array(
+			"{$wpdb->postmeta} AS s INNER JOIN {$wpdb->posts} AS v ON v.ID = s.post_id",
+			's.meta_value',
+			"AND s.meta_key = '_sku'",
+		),
 	);
 
-	if ( ! $ids ) {
+	// A missing table must be an empty result or the fallback, not an error on the page.
+	$suppress = $wpdb->suppress_errors( true );
+	$ids      = array();
+
+	foreach ( $sources as $source ) {
+		list( $from, $sku, $extra ) = $source;
+
+		$select = "SELECT DISTINCT prod.ID FROM {$from}
+			INNER JOIN {$wpdb->posts} AS prod ON prod.ID = IF( v.post_parent > 0, v.post_parent, v.ID )
+				AND prod.post_type = 'product' AND prod.post_status IN ( 'publish', 'private' )";
+		$tail   = 'ORDER BY prod.ID LIMIT 5000';
+
+		$wpdb->last_error = '';
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Table and column names only, the term is prepared; a search reads the live data.
 		$ids = $wpdb->get_col(
-			$wpdb->prepare( "{$select} WHERE REPLACE( l.sku, ' ', '' ) LIKE %s LIMIT 500", '%' . $like . '%' )
+			$wpdb->prepare(
+				"{$select} WHERE {$sku} LIKE %s AND REPLACE( {$sku}, ' ', '' ) LIKE %s {$extra} {$tail}",
+				$first . '%',
+				$like . '%'
+			)
 		);
+
+		if ( ! $ids && '' === $wpdb->last_error ) {
+			$ids = $wpdb->get_col(
+				$wpdb->prepare(
+					"{$select} WHERE REPLACE( {$sku}, ' ', '' ) LIKE %s {$extra} {$tail}",
+					'%' . $like . '%'
+				)
+			);
+		}
+		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
+
+		// No error: this source could be read, so its answer stands.
+		if ( '' === $wpdb->last_error ) {
+			break;
+		}
+		$ids = array();
 	}
-	// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 
 	$wpdb->suppress_errors( $suppress );
 

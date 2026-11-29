@@ -19,7 +19,24 @@ test.beforeAll(() => {
   fs.copyFileSync(SUPPORT, path.join(MU_DIR, path.basename(SUPPORT)));
 });
 
-async function makeProduct(page, title, sku, password = '', parent = 0) {
+// Other specs count the products on the site, so take these away afterwards.
+test.afterAll(async ({ browser }) => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await loginAsAdmin(page);
+  const nonce = await page.evaluate(() =>
+    fetch('/wp-admin/admin-ajax.php?action=rest-nonce', { credentials: 'same-origin' }).then((r) =>
+      r.text()
+    )
+  );
+  const res = await page.request.post('/wp-json/epi-test/v1/sku-products-clear', {
+    headers: { 'X-WP-Nonce': nonce },
+  });
+  expect(res.ok()).toBeTruthy();
+  await context.close();
+});
+
+async function makeProduct(page, title, sku, password = '', parent = 0, extra = {}) {
   const nonce = await page.evaluate(() =>
     fetch('/wp-admin/admin-ajax.php?action=rest-nonce', { credentials: 'same-origin' }).then((r) =>
       r.text()
@@ -27,7 +44,7 @@ async function makeProduct(page, title, sku, password = '', parent = 0) {
   );
   const res = await page.request.post('/wp-json/epi-test/v1/sku-product', {
     headers: { 'X-WP-Nonce': nonce },
-    data: { title, sku, password, parent },
+    data: { title, sku, password, parent, ...extra },
   });
   expect(res.ok()).toBeTruthy();
   return (await res.json()).id;
@@ -139,6 +156,49 @@ test('a variation SKU finds its parent product', async ({ page }) => {
   await makeProduct(page, `Variation ${stamp}`, `VAR-${stamp}`, '', parent);
 
   const { body } = await searchSql(page, `VAR-${stamp}`);
+  await expect(body).toContainText(name);
+});
+
+test('a code search ignores spaces even when other codes start with what was typed', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  const tag = Math.random().toString(36).slice(2, 8);
+  const plainName = `Plain lamp q${tag}`;
+  const spacedName = `Stray space lamp q${tag}`;
+  await makeProduct(page, plainName, `MIX-${stamp}-SWH`);
+  await makeProduct(page, spacedName, `MIX-${stamp}- SBRS`);
+
+  // One code starts with the search as typed, the other only once its space is ignored.
+  const { body } = await searchSql(page, `MIX-${stamp}-S`);
+  await expect(body).toContainText(plainName);
+  await expect(body).toContainText(spacedName);
+});
+
+test('products that are trashed or drafts do not take a place in the code lookup', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  const code = `STA-${stamp}`;
+  const live = await makeProduct(page, `Live lamp ${stamp}`, `${code}-1`);
+  const trashed = await makeProduct(page, `Trashed lamp ${stamp}`, `${code}-2`, '', 0, { status: 'trash' });
+  const draft = await makeProduct(page, `Draft lamp ${stamp}`, `${code}-3`, '', 0, { status: 'draft' });
+
+  const { sql } = await searchSql(page, code);
+  expect(sql).toMatch(new RegExp(`ID IN \\(\\s*${live}\\s*\\)`));
+  expect(sql).not.toContain(String(trashed));
+  expect(sql).not.toContain(String(draft));
+});
+
+test('a code search still finds products when the shop lookup table is missing', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  const name = `No lookup table lamp ${stamp}`;
+  await makeProduct(page, name, `NLT-${stamp}`, '', 0, { without_lookup_table: true });
+
+  // The page does not fail, and the SKU is found from the product's own data.
+  const { body } = await searchSql(page, `NLT-${stamp}`);
   await expect(body).toContainText(name);
 });
 
