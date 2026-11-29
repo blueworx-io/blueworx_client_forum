@@ -88,15 +88,20 @@ add_action(
 					$sku = (string) $request->get_param( 'sku' );
 					update_post_meta( $id, '_sku', $sku );
 
-					// Where WooCommerce also writes it.
 					global $wpdb;
-					$wpdb->insert(
-						epi_test_ensure_lookup_table(),
-						array(
-							'product_id' => $id,
-							'sku'        => $sku,
-						)
-					);
+					if ( $request->get_param( 'without_lookup_table' ) ) {
+						// A shop whose lookup table is missing: only the SKU meta exists.
+						$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}wc_product_meta_lookup" );
+					} else {
+						// Where WooCommerce also writes it.
+						$wpdb->insert(
+							epi_test_ensure_lookup_table(),
+							array(
+								'product_id' => $id,
+								'sku'        => $sku,
+							)
+						);
+					}
 
 					return array( 'id' => $id );
 				},
