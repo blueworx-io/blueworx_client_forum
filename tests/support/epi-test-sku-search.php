@@ -26,6 +26,39 @@ add_action(
 	}
 );
 
+// WooCommerce keeps every product and variation SKU in an indexed lookup table.
+// The harness has no WooCommerce, so make the same table (same name, same
+// columns that matter, same index on sku) for the search to read.
+function epi_test_ensure_lookup_table() {
+	global $wpdb;
+
+	$table = $wpdb->prefix . 'wc_product_meta_lookup';
+	$wpdb->query(
+		"CREATE TABLE IF NOT EXISTS {$table} (
+			product_id bigint(20) NOT NULL,
+			sku varchar(100) DEFAULT '',
+			PRIMARY KEY  (product_id),
+			KEY sku (sku(50))
+		)"
+	);
+
+	return $table;
+}
+
+// Report the search query WordPress ran, so a spec can check it does not scan
+// every product. Header values cannot hold newlines, so they are squashed.
+add_filter(
+	'posts_request',
+	static function ( $request, $query ) {
+		if ( $query->is_main_query() && $query->is_search() && ! headers_sent() ) {
+			header( 'X-Epi-Test-Search-Sql: ' . preg_replace( '/\s+/', ' ', $request ) );
+		}
+		return $request;
+	},
+	99,
+	2
+);
+
 // POST epi-test/v1/sku-product { title, sku } makes a published product whose
 // SKU is stored where WooCommerce keeps it.
 add_action(
@@ -40,16 +73,30 @@ add_action(
 					return current_user_can( 'manage_options' );
 				},
 				'callback'            => static function ( WP_REST_Request $request ) {
-					$id = wp_insert_post(
+					// With a parent, make a variation of that product, as WooCommerce does.
+					$parent = (int) $request->get_param( 'parent' );
+					$id     = wp_insert_post(
 						array(
-							'post_type'   => 'product',
-							'post_status' => 'publish',
-							'post_title'  => (string) $request->get_param( 'title' ),
+							'post_type'     => $parent ? 'product_variation' : 'product',
+							'post_status'   => 'publish',
+							'post_parent'   => $parent,
+							'post_title'    => (string) $request->get_param( 'title' ),
 							'post_password' => (string) $request->get_param( 'password' ),
 						)
 					);
 
-					update_post_meta( $id, '_sku', (string) $request->get_param( 'sku' ) );
+					$sku = (string) $request->get_param( 'sku' );
+					update_post_meta( $id, '_sku', $sku );
+
+					// Where WooCommerce also writes it.
+					global $wpdb;
+					$wpdb->insert(
+						epi_test_ensure_lookup_table(),
+						array(
+							'product_id' => $id,
+							'sku'        => $sku,
+						)
+					);
 
 					return array( 'id' => $id );
 				},

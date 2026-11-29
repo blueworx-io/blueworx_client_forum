@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.24.2]
+
+### Fixed
+- Searching for a product code no longer reads every product. The code search
+  added in 1.21.3 compared every product's code inside the text search, so no
+  index could be used and searches for codes like "47542" and "ZN-20944" took
+  minutes and held the server's processor near full. It now finds the codes
+  first in WooCommerce's indexed product lookup table: codes that start with
+  what was typed, and only if there are none, codes that contain it (spaces still
+  ignored). A variation's code still finds its parent product, and
+  password-protected products are still hidden from visitors.
+
 ## [1.24.1]
 
 ### Changed

@@ -19,7 +19,7 @@ test.beforeAll(() => {
   fs.copyFileSync(SUPPORT, path.join(MU_DIR, path.basename(SUPPORT)));
 });
 
-async function makeProduct(page, title, sku, password = '') {
+async function makeProduct(page, title, sku, password = '', parent = 0) {
   const nonce = await page.evaluate(() =>
     fetch('/wp-admin/admin-ajax.php?action=rest-nonce', { credentials: 'same-origin' }).then((r) =>
       r.text()
@@ -27,9 +27,10 @@ async function makeProduct(page, title, sku, password = '') {
   );
   const res = await page.request.post('/wp-json/epi-test/v1/sku-product', {
     headers: { 'X-WP-Nonce': nonce },
-    data: { title, sku, password },
+    data: { title, sku, password, parent },
   });
   expect(res.ok()).toBeTruthy();
+  return (await res.json()).id;
 }
 
 async function searchFor(page, term) {
@@ -67,6 +68,78 @@ test('site search finds a product by its SKU, ignoring stray spaces', async ({ p
   body = await searchFor(page, `NOPE-${stamp}`);
   await expect(body).not.toContainText(plain);
   await expect(body).not.toContainText(spaced);
+});
+
+// The product-code search used to compare every product's SKU, spaces stripped,
+// inside the text search itself, so no index could be used and every search read
+// every product (130-333 s on the live shop). It now finds the matching product
+// ids first, from WooCommerce's indexed SKU table, and the text search only
+// carries that short list. The harness is too small to show the time, so these
+// check the query WordPress ran.
+async function searchSql(page, term) {
+  const res = await page.goto(`/?s=${encodeURIComponent(term)}`, { waitUntil: 'domcontentloaded' });
+  return { sql: res.headers()['x-epi-test-search-sql'] || '', body: page.locator('body') };
+}
+
+test('a code search does not scan every product SKU', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  const code = `SQL-${stamp}`;
+  const name = `Indexed lookup lamp ${stamp}`;
+  const id = await makeProduct(page, name, code);
+
+  const { sql, body } = await searchSql(page, code);
+  await expect(body).toContainText(name);
+
+  // The query ran, and carries the product id itself, not a sub-query over all SKUs.
+  expect(sql).not.toBe('');
+  expect(sql).not.toMatch(/REPLACE\s*\(/i);
+  expect(sql).not.toMatch(/_sku/);
+  expect(sql).not.toMatch(/SELECT\s+IF\s*\(/i);
+  expect(sql).toMatch(new RegExp(`ID IN \\(\\s*${id}\\s*\\)`));
+});
+
+test('a code search finds the start of a code first, then the middle, then one with a stray space', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  const tag = Math.random().toString(36).slice(2, 8); // names must not hold the code
+  const start = `${stamp}-AAA`;
+  const middle = `ZN-${stamp}-BBB`;
+  const spaced = `SP-${stamp}- CCC`;
+  const startName = `Starts-with lamp q${tag}`;
+  const middleName = `Contains lamp q${tag}`;
+  const spacedName = `Spaced lamp q${tag}`;
+  await makeProduct(page, startName, start);
+  await makeProduct(page, middleName, middle);
+  await makeProduct(page, spacedName, spaced);
+
+  // A code that starts with the search is the answer; products that only hold
+  // it in the middle are not mixed in.
+  let { body } = await searchSql(page, String(stamp));
+  await expect(body).toContainText(startName);
+  await expect(body).not.toContainText(middleName);
+
+  // Nothing starts with it, so look inside the codes.
+  ({ body } = await searchSql(page, `N-${stamp}-BBB`));
+  await expect(body).toContainText(middleName);
+
+  // The typed code has no space, the stored one does.
+  ({ body } = await searchSql(page, `SP-${stamp}-CCC`));
+  await expect(body).toContainText(spacedName);
+});
+
+test('a variation SKU finds its parent product', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  const name = `Parent lamp ${stamp}`;
+  const parent = await makeProduct(page, name, `PAR-${stamp}`);
+  await makeProduct(page, `Variation ${stamp}`, `VAR-${stamp}`, '', parent);
+
+  const { body } = await searchSql(page, `VAR-${stamp}`);
+  await expect(body).toContainText(name);
 });
 
 test('a code search does not show password-protected products to visitors', async ({ page, browser }) => {
