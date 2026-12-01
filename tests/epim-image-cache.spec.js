@@ -123,10 +123,10 @@ test('the worker address serves the caching worker with a site-wide scope header
   expect(res.status()).toBe(200);
   expect(res.headers()['content-type']).toContain('javascript');
   expect(res.headers()['service-worker-allowed']).toBe('/');
-  // Browsers may keep the script for 6 hours, so returning visitors do not
+  // Browsers may keep the script for a day, so returning visitors do not
   // start WordPress on every page just to check it. The off switch takes up to
-  // that long to reach them.
-  expect(res.headers()['cache-control']).toBe('max-age=21600');
+  // a day to reach them.
+  expect(res.headers()['cache-control']).toBe('max-age=86400');
 
   const body = await res.text();
   expect(body).toContain(CACHE);

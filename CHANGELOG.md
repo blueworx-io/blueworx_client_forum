@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.24.2]
+
+### Changed
+- Returning visitors start the site less often: browsers now keep the
+  picture-saving script for a day instead of 6 hours. Switching the picture
+  cache off takes up to a day to reach them.
+
 ## [1.24.1]
 
 ### Changed
