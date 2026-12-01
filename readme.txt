@@ -4,7 +4,7 @@ Tags: woocommerce, elementor, product gallery, product images, site functionalit
 Requires at least: 6.0
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.24.1
+Stable tag: 1.24.2
 License: GPLv2 or later
 
 Site functionality plugin for Forum Lighting: one control centre to switch the WooCommerce gallery, metadata, pricing and more on or off.
@@ -41,6 +41,9 @@ be placed anywhere with [forum_product_gallery].
    category. Save.
 
 == Changelog ==
+
+= 1.24.2 =
+* Returning visitors start the site less often: browsers now keep the picture-saving script for a day instead of 6 hours. Switching the picture cache off takes up to a day to reach them.
 
 = 1.24.1 =
 * No change for visitors. Brings this branch up to date with 1.24.0; the 48-product limit fixes for blocks, shortcodes, attribute pages and small page sizes were already released in 1.23.1.
