@@ -520,6 +520,20 @@ test('a run waiting out its pause is not called dead', async ({ page }) => {
   expect(runs.find((r) => Number(r.id) === waiting.run_id).status).toBe('running');
 });
 
+test('a run whose queued batch is overdue is still not called dead', async ({ page }) => {
+  // A quiet site: the batch was due half an hour ago and is still queued for the next visit.
+  const waiting = await api(page, 'POST', '/lock', { minutes_ago: 60, queued_in: -1800 });
+  expect((await api(page, 'POST', '/start', {})).error).toBe('epi_pull_running');
+  const runs = await api(page, 'GET', '/runs');
+  expect(runs.find((r) => Number(r.id) === waiting.run_id).status).toBe('running');
+});
+
+test('only a cron run the timer started counts as seen, not one WordPress started itself', async ({ page }) => {
+  expect((await api(page, 'POST', '/cron-note', {})).counted).toBe(true);
+  expect((await api(page, 'POST', '/cron-note', { started: '' })).counted).toBe(true);
+  expect((await api(page, 'POST', '/cron-note', { started: '1764680000.123456' })).counted).toBe(false);
+});
+
 test('a lock left by a start that died is cleared after a minute', async ({ page }) => {
   await api(page, 'POST', '/lock', { minutes_ago: 2, placeholder: true });
   expect((await api(page, 'POST', '/start', {})).run_id).toBeGreaterThan(0);
@@ -600,6 +614,23 @@ test('a product that gets its ePim ID without changing is found by it later on t
   });
   expect(result.actions).toEqual(['unchanged', 'updated']);
   expect(result.total).toBe(1);
+});
+
+test('a product in the bin still answers to its SKU after the live one with it is renamed', async ({ page }) => {
+  await api(page, 'POST', '/product', { title: 'Live', sku: 'DUP-1' });
+  await api(page, 'POST', '/product', { title: 'Binned', sku: 'DUP-1' });
+  await api(page, 'POST', '/trash', { sku: 'DUP-1' });
+  const result = await api(page, 'POST', '/lookups', {
+    batched: true,
+    records: [
+      { ...PAGE_RECORD, Id: 1, SKU: 'DUP-1' },
+      { ...PAGE_RECORD, Id: 1, SKU: 'DUP-2' },
+      { ...PAGE_RECORD, Id: 9, SKU: 'DUP-1' },
+    ],
+  });
+  // The live one is renamed, then the binned one is found and brought back, not added again.
+  expect(result.actions).toEqual(['updated', 'updated', 'updated']);
+  expect(result.total).toBe(2);
 });
 
 test('a SKU in a different case still finds its product in the one lookup', async ({ page }) => {

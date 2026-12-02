@@ -37,8 +37,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   another pull in that time says one is already running.
 - Within one page, a product that is renamed, or that takes its ePim ID without
   other changes, is found by its new details and not its old ones, so a later
-  record on the page makes a new product or updates the right one. SKUs that
-  differ only by case or accents are matched the way the database matches them.
+  record on the page makes a new product or updates the right one. SKUs are
+  matched by the database itself, by its own rules for case and accents, and a
+  product in the bin keeps answering to its SKU after a live product with the
+  same SKU is renamed.
+- A queued batch that is overdue is still waited for (up to a day), and Site
+  Health does not count a cron run that WordPress started itself, such as the
+  one from the Pull now button, as proof the server timer works.
+- Uninstalling removes the saved timer check.
 
 ## [1.24.4]
 

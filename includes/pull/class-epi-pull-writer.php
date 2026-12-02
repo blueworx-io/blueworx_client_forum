@@ -45,8 +45,10 @@ final class EPI_Pull_Writer {
 
 	/**
 	 * The products of the page being applied, looked up in one go: ePim id =>
-	 * product ID, and lower-cased SKU => product ID. Null when no page has been
-	 * looked up, and each product is then found with its own queries.
+	 * product ID ('epim'), SKU => product ID for products on the site ('sku')
+	 * and for products in the bin ('bin'), all keyed by the value the page asked
+	 * for. Null when no page has been looked up, and each product is then found
+	 * with its own queries.
 	 *
 	 * @var array|null
 	 */
@@ -65,6 +67,7 @@ final class EPI_Pull_Writer {
 		self::$index = array(
 			'epim' => array(),
 			'sku'  => array(),
+			'bin'  => array(),
 		);
 
 		$epim_ids = array();
@@ -89,16 +92,19 @@ final class EPI_Pull_Writer {
 
 		$statuses = array( 'publish', 'draft', 'pending', 'private', 'future', 'trash' );
 		$values   = array_values( array_unique( array_merge( $epim_ids, $skus ) ) );
-		$args     = array_merge( array( 'product' ), $statuses, array( self::META_VARIATION, '_sku' ), $values );
+		$args     = array_merge( $values, array( 'product' ), $statuses, array( self::META_VARIATION, '_sku' ) );
+		$asked    = implode( ' UNION ALL ', array_fill( 0, count( $values ), 'SELECT %s AS asked' ) );
 		$status_s = implode( ',', array_fill( 0, count( $statuses ), '%s' ) );
-		$value_s  = implode( ',', array_fill( 0, count( $values ), '%s' ) );
-		$sql      = "SELECT p.ID, p.post_status, pm.meta_key, pm.meta_value
-			FROM {$wpdb->postmeta} pm
+
+		// The database does the matching, by its own rules for case and accents,
+		// and says which asked-for value each product matched.
+		$sql = "SELECT p.ID, p.post_status, pm.meta_key, req.asked
+			FROM ( {$asked} ) req
+			INNER JOIN {$wpdb->postmeta} pm ON pm.meta_value = req.asked
 			INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
 			WHERE p.post_type = %s
 			AND p.post_status IN ( {$status_s} )
 			AND pm.meta_key IN ( %s, %s )
-			AND pm.meta_value IN ( {$value_s} )
 			ORDER BY p.ID ASC";
 
 		// phpcs:disable WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- The only variable parts are lists of %s placeholders counted above; one query for the whole page is the point.
@@ -106,37 +112,34 @@ final class EPI_Pull_Writer {
 		// phpcs:enable
 
 		$epim_set = array_flip( $epim_ids );
-
-		$live = array();
-		$any  = array();
+		$sku_set  = array_flip( $skus );
 
 		foreach ( (array) $rows as $row ) {
-			$id = (int) $row->ID;
+			$id    = (int) $row->ID;
+			$asked = (string) $row->asked;
 
 			if ( self::META_VARIATION === $row->meta_key ) {
 				// The lowest product ID wins, as the one-at-a-time lookup does.
-				if ( isset( $epim_set[ $row->meta_value ] ) && ! isset( self::$index['epim'][ $row->meta_value ] ) ) {
-					self::$index['epim'][ $row->meta_value ] = $id;
+				if ( isset( $epim_set[ $asked ] ) && ! isset( self::$index['epim'][ $asked ] ) ) {
+					self::$index['epim'][ $asked ] = $id;
 				}
 
 				continue;
 			}
 
-			$key = self::sku_key( $row->meta_value );
-
-			if ( ! isset( $any[ $key ] ) ) {
-				$any[ $key ] = $id;
+			if ( ! isset( $sku_set[ $asked ] ) ) {
+				continue;
 			}
 
-			if ( 'trash' !== $row->post_status && ! isset( $live[ $key ] ) ) {
-				$live[ $key ] = $id;
+			// A product in the bin is found by its SKU only when none on the site has it.
+			$bucket = 'trash' === $row->post_status ? 'bin' : 'sku';
+
+			if ( ! isset( self::$index[ $bucket ][ $asked ] ) ) {
+				self::$index[ $bucket ][ $asked ] = $id;
 			}
 		}
 
-		// A product in the bin is found by its SKU only when no other has it.
-		self::$index['sku'] = $live + $any;
-
-		$ids = array_unique( array_merge( array_values( self::$index['epim'] ), array_values( self::$index['sku'] ) ) );
+		$ids = array_unique( array_merge( array_values( self::$index['epim'] ), array_values( self::$index['sku'] ), array_values( self::$index['bin'] ) ) );
 
 		if ( $ids && function_exists( '_prime_post_caches' ) ) {
 			_prime_post_caches( $ids, true, true );
@@ -150,20 +153,6 @@ final class EPI_Pull_Writer {
 	 */
 	public static function forget_prefetch() {
 		self::$index = null;
-	}
-
-	/**
-	 * A SKU as the lookup keys it. The database matches without regard to case
-	 * and, on most setups, accents, so the key drops both: a row the database
-	 * matched to a requested SKU lands on that SKU's key.
-	 *
-	 * @param string $sku SKU.
-	 * @return string
-	 */
-	private static function sku_key( $sku ) {
-		$sku = remove_accents( trim( (string) $sku ) );
-
-		return function_exists( 'mb_strtolower' ) ? mb_strtolower( $sku ) : strtolower( $sku );
 	}
 
 	/**
@@ -759,9 +748,17 @@ final class EPI_Pull_Writer {
 			return self::$index['epim'][ $epim ];
 		}
 
-		$key = self::sku_key( $product['sku'] );
+		$sku = (string) $product['sku'];
 
-		return '' !== $key && isset( self::$index['sku'][ $key ] ) ? self::$index['sku'][ $key ] : 0;
+		if ( '' === $sku ) {
+			return 0;
+		}
+
+		if ( isset( self::$index['sku'][ $sku ] ) ) {
+			return self::$index['sku'][ $sku ];
+		}
+
+		return isset( self::$index['bin'][ $sku ] ) ? self::$index['bin'][ $sku ] : 0;
 	}
 
 	/**
@@ -792,10 +789,13 @@ final class EPI_Pull_Writer {
 			return;
 		}
 
+		// The product now holds this SKU alone, and is on the site. Other
+		// products keep the SKUs they had, the bin's among them.
 		self::$index['sku'] = array_diff( self::$index['sku'], array( $id ) );
+		self::$index['bin'] = array_diff( self::$index['bin'], array( $id ) );
 
 		if ( '' !== $product['sku'] ) {
-			self::$index['sku'][ self::sku_key( $product['sku'] ) ] = $id;
+			self::$index['sku'][ (string) $product['sku'] ] = $id;
 		}
 	}
 

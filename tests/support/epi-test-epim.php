@@ -728,6 +728,35 @@ add_action(
 			)
 		);
 
+		// Pretend cron is running, started the way the test says, and report
+		// whether the plugin counted it as the timer's doing. "started" is the
+		// doing_wp_cron value: omitted for a timer, a number for WordPress itself.
+		register_rest_route(
+			'epi-test/v1',
+			'/pull/cron-note',
+			array(
+				'methods'             => 'POST',
+				'permission_callback' => $admin_only,
+				'callback'            => static function ( WP_REST_Request $request ) {
+					delete_option( EPI_Pull_Runner::CRON_SEEN );
+					$was = $_GET; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+
+					if ( null !== $request['started'] ) {
+						$_GET['doing_wp_cron'] = (string) $request['started']; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+					} else {
+						unset( $_GET['doing_wp_cron'] );
+					}
+
+					add_filter( 'wp_doing_cron', '__return_true' );
+					EPI_Pull_Runner::note_cron_run();
+					remove_filter( 'wp_doing_cron', '__return_true' );
+					$_GET = $was; // phpcs:ignore WordPress.Security.NonceVerification.Recommended
+
+					return array( 'counted' => (bool) get_option( EPI_Pull_Runner::CRON_SEEN, 0 ) );
+				},
+			)
+		);
+
 		// What Site Health says about the server's own timer, with the timer
 		// pretended on or off, and whether the check is registered at all.
 		register_rest_route(

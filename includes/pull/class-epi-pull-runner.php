@@ -73,13 +73,21 @@ final class EPI_Pull_Runner {
 	const CRON_QUIET = 15;
 
 	/**
-	 * Note that cron is running, at most once a minute, so Site Health can tell
-	 * a working server timer from one that was never set up.
+	 * Note that cron is being run by a timer, at most once a minute, so Site
+	 * Health can tell a working server timer from one that was never set up.
+	 * A run WordPress started itself (a visitor's page, or the button that
+	 * starts a pull) carries a non-empty doing_wp_cron value and proves nothing
+	 * about the timer, so it is not counted.
 	 *
 	 * @return void
 	 */
 	public static function note_cron_run() {
 		if ( ! wp_doing_cron() ) {
+			return;
+		}
+
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only tells who started cron; nothing is acted on.
+		if ( isset( $_GET['doing_wp_cron'] ) && '' !== sanitize_text_field( wp_unslash( $_GET['doing_wp_cron'] ) ) ) {
 			return;
 		}
 
@@ -529,7 +537,7 @@ final class EPI_Pull_Runner {
 	}
 
 	/**
-	 * Whether a run has its next batch queued and not long overdue.
+	 * Whether a run has its next batch queued, and not overdue by more than a day.
 	 *
 	 * @param int $run_id Run ID.
 	 * @return bool
@@ -543,7 +551,9 @@ final class EPI_Pull_Runner {
 
 		$due = wp_next_scheduled( self::BATCH_HOOK, array( (int) $run_id, (int) $run->batches ) );
 
-		return $due && time() - $due <= self::STALE;
+		// A batch overdue for a day on a site nobody visits is not coming, but
+		// a quiet site can wait hours for the next visit to run it.
+		return $due && time() - $due <= DAY_IN_SECONDS;
 	}
 
 	/**

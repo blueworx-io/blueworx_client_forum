@@ -27,6 +27,7 @@ $epi_options = array(
 	'epi_pull_settings',
 	'epi_pull_lock',
 	'epi_pull_category_map',
+	'epi_pull_cron_seen',
 	'epi_pull_db_version',
 );
 
