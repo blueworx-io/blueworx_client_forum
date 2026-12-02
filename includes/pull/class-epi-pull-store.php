@@ -449,7 +449,7 @@ final class EPI_Pull_Store {
 		$wpdb->query(
 			$wpdb->prepare(
 				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table names from $wpdb->prefix; the date is bound.
-				"DELETE FROM {$items} WHERE run_id IN (SELECT id FROM {$runs} WHERE started_at < %s)",
+				"DELETE FROM {$items} WHERE run_id IN (SELECT id FROM {$runs} WHERE started_at < %s AND status IN ('done', 'failed'))",
 				$cutoff
 			)
 		);
@@ -458,7 +458,7 @@ final class EPI_Pull_Store {
 		$removed = $wpdb->query(
 			$wpdb->prepare(
 				// phpcs:ignore WordPress.DB.PreparedSQL.InterpolatedNotPrepared -- Table name from $wpdb->prefix; the date is bound.
-				"DELETE FROM {$runs} WHERE started_at < %s",
+				"DELETE FROM {$runs} WHERE started_at < %s AND status IN ('done', 'failed')",
 				$cutoff
 			)
 		);

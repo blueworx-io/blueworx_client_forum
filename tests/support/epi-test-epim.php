@@ -1063,7 +1063,7 @@ add_action(
 						$run_id,
 						array(
 							'started_at' => gmdate( 'Y-m-d H:i:s', time() - (int) $request['days_ago'] * DAY_IN_SECONDS ),
-							'status'     => 'done',
+							'status'     => $request['status'] ? (string) $request['status'] : 'done',
 						)
 					);
 					EPI_Pull_Store::add_item( $run_id, array( 'sku' => 'SEED', 'name' => 'Seed', 'action' => 'added' ) );

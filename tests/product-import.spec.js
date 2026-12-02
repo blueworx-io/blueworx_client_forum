@@ -651,6 +651,39 @@ test('a database that cannot run the page lookup falls back to one lookup each a
   expect(result.lookups).toBeGreaterThanOrEqual(1);
 });
 
+test('a product brought back from the bin is found on the site by the next record', async ({ page }) => {
+  await api(page, 'POST', '/product', { title: 'Bin one', sku: 'BIN-1' });
+  await api(page, 'POST', '/product', { title: 'Bin two', sku: 'BIN-1' });
+  await api(page, 'POST', '/trash', { sku: 'BIN-1' });
+  await api(page, 'POST', '/trash', { sku: 'BIN-1' });
+  const result = await api(page, 'POST', '/lookups', {
+    batched: true,
+    records: [{ ...PAGE_RECORD, Id: 1, SKU: 'BIN-1' }, { ...PAGE_RECORD, Id: 1, SKU: 'BIN-1' }],
+  });
+  // The first brings one back; the second finds that one on the site, not the other in the bin.
+  expect(result.actions).toEqual(['updated', 'unchanged']);
+  // One on the site now; the other is still in the bin, which the count leaves out.
+  expect(result.total).toBe(1);
+});
+
+test('new products on a page cost no lookup of their own', async ({ page }) => {
+  const result = await api(page, 'POST', '/lookups', {
+    batched: true,
+    records: [1, 2, 3].map((n) => ({ ...PAGE_RECORD, Id: n, SKU: 'NEW-' + n })),
+  });
+  expect(result.actions).toEqual(['added', 'added', 'added']);
+  expect(result.lookups).toBe(1);
+});
+
+test('a SKU in other letters than one just added on the page is still matched', async ({ page }) => {
+  const result = await api(page, 'POST', '/lookups', {
+    batched: true,
+    records: [{ ...PAGE_RECORD, Id: 1, SKU: 'Mixed-Case-1' }, { ...PAGE_RECORD, Id: 0, SKU: 'MIXED-CASE-1' }],
+  });
+  expect(result.actions).toEqual(['added', 'updated']);
+  expect(result.total).toBe(1);
+});
+
 test('a SKU in a different case still finds its product in the one lookup', async ({ page }) => {
   await api(page, 'POST', '/lookups', { batched: false, records: [{ ...PAGE_RECORD, Id: 0, SKU: 'Case-Sku-1' }] });
   const result = await api(page, 'POST', '/lookups', { batched: true, records: [{ ...PAGE_RECORD, Id: 0, SKU: 'CASE-SKU-1' }] });
@@ -668,6 +701,18 @@ test('a page without results fails the run instead of finishing it', async ({ pa
   const run = await pull(page, { scenario: 'broken' });
   expect(run.status).toBe('failed');
   expect(run.message).toContain('without results');
+});
+
+test('an old run that is still running is not pruned', async ({ page }) => {
+  const running = await api(page, 'POST', '/seed-run', { days_ago: 100, status: 'running' });
+  const old = await api(page, 'POST', '/seed-run', { days_ago: 100 });
+
+  const pruned = await api(page, 'POST', '/prune');
+  expect(pruned.removed).toBe(1);
+
+  const runs = await api(page, 'GET', '/runs');
+  expect(runs.map((r) => Number(r.id))).toEqual([running.id]);
+  expect(runs.map((r) => Number(r.id))).not.toContain(old.id);
 });
 
 test('records older than 90 days are pruned', async ({ page }) => {

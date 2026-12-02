@@ -47,9 +47,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Uninstalling removes the saved timer check.
 - If the database cannot run the one-query product lookup (an older character
   set, for instance), the pull finds each product with its own queries instead
-  of treating them as missing. After a save that adds a product or changes a
-  SKU, the page is looked up again, so SKUs the database counts as equal still
+  of treating them as missing. After a save that changes a SKU or brings a
+  product out of the bin, the page is looked up again. A new product costs no
+  extra lookup unless a later record on the page has the same letters in other
+  case or accents; then the database is asked, so SKUs it counts as equal still
   match.
+- Clearing records older than 90 days leaves a pull that is still running (with
+  a batch queued) alone.
 
 ## [1.24.4]
 

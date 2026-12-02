@@ -63,6 +63,15 @@ final class EPI_Pull_Writer {
 	private static $page = array();
 
 	/**
+	 * Folded SKUs of products made since the page was last looked up. A record
+	 * that finds nothing and folds the same may be the same SKU to the
+	 * database, so only then is the page looked up again.
+	 *
+	 * @var array
+	 */
+	private static $added = array();
+
+	/**
 	 * Find every product a page of records names with one query, and warm the
 	 * caches for them, so applying the page does not look each one up again.
 	 *
@@ -73,6 +82,7 @@ final class EPI_Pull_Writer {
 		global $wpdb;
 
 		self::$page  = $products;
+		self::$added = array();
 		self::$index = array(
 			'epim' => array(),
 			'sku'  => array(),
@@ -174,6 +184,7 @@ final class EPI_Pull_Writer {
 	public static function forget_prefetch() {
 		self::$index = null;
 		self::$page  = array();
+		self::$added = array();
 	}
 
 	/**
@@ -250,9 +261,13 @@ final class EPI_Pull_Writer {
 
 		self::mark_pictures( (int) $saved, $wanted );
 
-		// A new product, or a changed SKU, can change what other records on the
-		// page match, so the page is looked up again; otherwise only the ePim ID is new.
-		if ( isset( $wanted['sku'] ) && ( ! $id || $before['sku'] !== $wanted['sku'] ) ) {
+		if ( ! $id ) {
+			// A new product costs no lookup of its own: it is noted, and the page
+			// is looked up again only if a later record could be its SKU in other letters.
+			self::remember_new( (int) $saved, $product );
+		} elseif ( isset( $wanted['sku'] ) && ( $before['sku'] !== $wanted['sku'] || 'trash' === $before['status'] ) ) {
+			// A changed SKU, or a product brought out of the bin, changes what other
+			// records on the page match, so the page is looked up again.
 			self::refresh_prefetch();
 		} else {
 			self::remember_epim( (int) $saved, $product );
@@ -794,11 +809,65 @@ final class EPI_Pull_Writer {
 			return 0;
 		}
 
+		$found = self::find_sku_in_prefetch( $sku );
+
+		// Nothing, but a product made on this page folds to the same letters:
+		// the database may count them as one SKU, so ask it.
+		if ( ! $found && isset( self::$added[ self::fold( $sku ) ] ) ) {
+			self::refresh_prefetch();
+			$found = self::$index ? self::find_sku_in_prefetch( $sku ) : 0;
+		}
+
+		return $found;
+	}
+
+	/**
+	 * A product on the site, or failing that in the bin, with exactly this SKU
+	 * in the page's lookup.
+	 *
+	 * @param string $sku SKU.
+	 * @return int Product ID or 0.
+	 */
+	private static function find_sku_in_prefetch( $sku ) {
 		if ( isset( self::$index['sku'][ $sku ] ) ) {
 			return self::$index['sku'][ $sku ];
 		}
 
 		return isset( self::$index['bin'][ $sku ] ) ? self::$index['bin'][ $sku ] : 0;
+	}
+
+	/**
+	 * A SKU without case, accents or outer spaces, to tell whether two SKUs
+	 * might be one to the database. It only decides whether to ask the database.
+	 *
+	 * @param string $sku SKU.
+	 * @return string
+	 */
+	private static function fold( $sku ) {
+		$sku = remove_accents( trim( (string) $sku ) );
+
+		return function_exists( 'mb_strtolower' ) ? mb_strtolower( $sku ) : strtolower( $sku );
+	}
+
+	/**
+	 * Note a product the pull has just made, so a later record on the page
+	 * finds it by its ePim ID and SKU.
+	 *
+	 * @param int   $id      Product ID.
+	 * @param array $product Mapped product.
+	 * @return void
+	 */
+	private static function remember_new( $id, array $product ) {
+		if ( null === self::$index || ! $id ) {
+			return;
+		}
+
+		self::remember_epim( $id, $product );
+
+		if ( '' !== $product['sku'] ) {
+			self::$index['sku'][ (string) $product['sku'] ] = (int) $id;
+			self::$added[ self::fold( $product['sku'] ) ]   = true;
+		}
 	}
 
 	/**
