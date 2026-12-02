@@ -665,7 +665,7 @@ add_action(
 				'callback'            => static function ( WP_REST_Request $request ) {
 					$fixtures = epi_test_epim_fixtures( 'initial' );
 					$map      = EPI_Pull_Categories::sync( $fixtures['categories'] );
-					$records  = $fixtures['variations'];
+					$records  = is_array( $request['records'] ) ? $request['records'] : $fixtures['variations'];
 
 					// The same record twice on one page must still make one product.
 					if ( ! empty( $request['twice'] ) ) {
@@ -709,10 +709,20 @@ add_action(
 						)
 					);
 
+					$all = get_posts(
+						array(
+							'post_type'      => 'product',
+							'post_status'    => 'any',
+							'posts_per_page' => -1,
+							'fields'         => 'ids',
+						)
+					);
+
 					return array(
 						'lookups'  => $lookups,
 						'actions'  => $actions,
 						'products' => count( $made ),
+						'total'    => count( $all ),
 					);
 				},
 			)
@@ -730,9 +740,14 @@ add_action(
 					$pretend = static function () use ( $request ) {
 						return ! empty( $request['timer'] );
 					};
+					$seen = static function () use ( $request ) {
+						return ! empty( $request['seen'] );
+					};
 					add_filter( 'epi_pull_server_timer', $pretend );
+					add_filter( 'epi_pull_cron_seen', $seen );
 					$result = EPI_Pull_Runner::timer_health();
 					remove_filter( 'epi_pull_server_timer', $pretend );
+					remove_filter( 'epi_pull_cron_seen', $seen );
 
 					$tests = apply_filters( 'site_status_tests', array( 'direct' => array() ) );
 
@@ -1081,6 +1096,12 @@ add_action(
 					$run_id = EPI_Pull_Store::create_run( 'auto', '', false );
 					EPI_Pull_Store::update_run( $run_id, array( 'status' => 'running' ) );
 					update_option( 'epi_pull_lock', array( 'run_id' => $run_id, 'time' => time() - (int) $request['minutes_ago'] * MINUTE_IN_SECONDS ), false );
+
+					// A batch waiting out its pause: queued, and due that many seconds from now.
+					if ( null !== $request['queued_in'] ) {
+						EPI_Pull_Store::update_run( $run_id, array( 'batches' => 2 ) );
+						wp_schedule_single_event( time() + (int) $request['queued_in'], EPI_Pull_Runner::BATCH_HOOK, array( $run_id, 2 ) );
+					}
 
 					return array( 'run_id' => $run_id );
 				},

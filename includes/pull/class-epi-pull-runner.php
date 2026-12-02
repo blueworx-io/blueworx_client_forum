@@ -59,6 +59,49 @@ final class EPI_Pull_Runner {
 		add_filter( 'cron_schedules', array( __CLASS__, 'add_monthly' ) );
 		add_action( 'init', array( __CLASS__, 'ensure_schedule' ) );
 		add_filter( 'site_status_tests', array( __CLASS__, 'add_timer_test' ) );
+		add_action( 'init', array( __CLASS__, 'note_cron_run' ) );
+	}
+
+	/**
+	 * Option holding the time a cron run was last seen.
+	 */
+	const CRON_SEEN = 'epi_pull_cron_seen';
+
+	/**
+	 * Minutes without a cron run before the timer is called quiet.
+	 */
+	const CRON_QUIET = 15;
+
+	/**
+	 * Note that cron is running, at most once a minute, so Site Health can tell
+	 * a working server timer from one that was never set up.
+	 *
+	 * @return void
+	 */
+	public static function note_cron_run() {
+		if ( ! wp_doing_cron() ) {
+			return;
+		}
+
+		if ( time() - (int) get_option( self::CRON_SEEN, 0 ) >= MINUTE_IN_SECONDS ) {
+			update_option( self::CRON_SEEN, time(), false );
+		}
+	}
+
+	/**
+	 * Whether a cron run has been seen lately.
+	 *
+	 * @return bool
+	 */
+	public static function cron_seen_lately() {
+		$seen = time() - (int) get_option( self::CRON_SEEN, 0 ) < self::CRON_QUIET * MINUTE_IN_SECONDS;
+
+		/**
+		 * Filter whether a cron run has been seen lately.
+		 *
+		 * @param bool $seen True when one ran in the last 15 minutes.
+		 */
+		return (bool) apply_filters( 'epi_pull_cron_seen', $seen );
 	}
 
 	/**
@@ -110,7 +153,15 @@ final class EPI_Pull_Runner {
 			'test'        => 'epi_pull_server_timer',
 		);
 
+		if ( self::uses_server_timer() && self::cron_seen_lately() ) {
+			return $result;
+		}
+
 		if ( self::uses_server_timer() ) {
+			$result['status']      = 'recommended';
+			$result['label']       = __( 'Scheduled jobs are switched off for visitors, but nothing has run them lately', 'blueworx_client_forum' );
+			$result['description'] = '<p>' . esc_html__( 'WordPress no longer starts scheduled jobs when a visitor loads a page, and no scheduled job has run in the last 15 minutes. Check that the server’s timer calls wp-cron.php every minute. Until it does, the ePim pull will not run.', 'blueworx_client_forum' ) . '</p>';
+
 			return $result;
 		}
 
@@ -467,13 +518,32 @@ final class EPI_Pull_Runner {
 			return true;
 		}
 
-		if ( $age > self::STALE ) {
+		// A batch waiting out its pause, or for the next cron run, is not a dead run.
+		if ( $age > self::STALE && ! self::batch_waiting( (int) $lock['run_id'] ) ) {
 			EPI_Pull_Store::finish_run( (int) $lock['run_id'], 'failed', __( 'Timed out: no batch finished for 20 minutes.', 'blueworx_client_forum' ) );
 			delete_option( self::LOCK );
 			return false;
 		}
 
 		return true;
+	}
+
+	/**
+	 * Whether a run has its next batch queued and not long overdue.
+	 *
+	 * @param int $run_id Run ID.
+	 * @return bool
+	 */
+	private static function batch_waiting( $run_id ) {
+		$run = EPI_Pull_Store::get_run( $run_id );
+
+		if ( ! $run || in_array( $run->status, array( 'done', 'failed' ), true ) ) {
+			return false;
+		}
+
+		$due = wp_next_scheduled( self::BATCH_HOOK, array( (int) $run_id, (int) $run->batches ) );
+
+		return $due && time() - $due <= self::STALE;
 	}
 
 	/**

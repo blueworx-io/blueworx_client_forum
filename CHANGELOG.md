@@ -27,7 +27,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Site Health check, "Scheduled jobs run from the server's own timer". It
   recommends setting DISABLE_WP_CRON in wp-config.php and calling wp-cron.php
   from the server's timer every minute when scheduled jobs are still started by
-  visitors. Without that timer a pull on a quiet site waits for the next visit.
+  visitors. With DISABLE_WP_CRON set it only says all is well once a cron run
+  has been seen in the last 15 minutes; otherwise it says nothing has run the
+  jobs lately. Without that timer a pull on a quiet site waits for the next visit.
+
+### Fixed
+- A pull whose next batch is queued and waiting out its pause (or for the next
+  cron run) is no longer failed as "timed out" after 20 minutes, so starting
+  another pull in that time says one is already running.
+- Within one page, a product that is renamed, or that takes its ePim ID without
+  other changes, is found by its new details and not its old ones, so a later
+  record on the page makes a new product or updates the right one. SKUs that
+  differ only by case or accents are matched the way the database matches them.
 
 ## [1.24.4]
 

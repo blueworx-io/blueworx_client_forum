@@ -512,6 +512,14 @@ test('a second pull is refused while one is running, and a stale lock is cleared
   expect(runs.find((r) => Number(r.id) === dead.run_id)).toMatchObject({ status: 'failed', message: 'Timed out: no batch finished for 20 minutes.' });
 });
 
+test('a run waiting out its pause is not called dead', async ({ page }) => {
+  // The lock is 25 minutes old, but the next batch is queued and not yet due.
+  const waiting = await api(page, 'POST', '/lock', { minutes_ago: 25, queued_in: 600 });
+  expect((await api(page, 'POST', '/start', {})).error).toBe('epi_pull_running');
+  const runs = await api(page, 'GET', '/runs');
+  expect(runs.find((r) => Number(r.id) === waiting.run_id).status).toBe('running');
+});
+
 test('a lock left by a start that died is cleared after a minute', async ({ page }) => {
   await api(page, 'POST', '/lock', { minutes_ago: 2, placeholder: true });
   expect((await api(page, 'POST', '/start', {})).run_id).toBeGreaterThan(0);
@@ -558,13 +566,47 @@ test('the same new product twice on one page is made once', async ({ page }) => 
   expect(result.products).toBe(1);
 });
 
-test("Site Health asks for the server's own timer to run scheduled jobs", async ({ page }) => {
-  const without = await api(page, 'POST', '/timer-check', { timer: false });
+test("Site Health asks for the server's own timer, and only trusts it once cron has been seen", async ({ page }) => {
+  const without = await api(page, 'POST', '/timer-check', { timer: false, seen: true });
   expect(without.registered).toBe(true);
   expect(without.status).toBe('recommended');
 
-  const withTimer = await api(page, 'POST', '/timer-check', { timer: true });
-  expect(withTimer.status).toBe('good');
+  // Visitor cron switched off but nothing has run: not healthy.
+  const quiet = await api(page, 'POST', '/timer-check', { timer: true, seen: false });
+  expect(quiet.status).toBe('recommended');
+
+  const working = await api(page, 'POST', '/timer-check', { timer: true, seen: true });
+  expect(working.status).toBe('good');
+});
+
+const PAGE_RECORD = { ProductId: 7, Name: 'Page Product', Price: 10, SKU_Text: '', ProductCategoryIds: [], AttributeValues: [], IsArchived: false, IsApprovedForPublishing: true };
+
+test('a product renamed on a page no longer answers to its old SKU later on the page', async ({ page }) => {
+  await api(page, 'POST', '/lookups', { batched: false, records: [{ ...PAGE_RECORD, Id: 1, SKU: 'OLD-1' }] });
+  const result = await api(page, 'POST', '/lookups', {
+    batched: true,
+    records: [{ ...PAGE_RECORD, Id: 1, SKU: 'NEW-1' }, { ...PAGE_RECORD, Id: 2, SKU: 'OLD-1' }],
+  });
+  expect(result.actions).toEqual(['updated', 'added']);
+  expect(result.total).toBe(2);
+});
+
+test('a product that gets its ePim ID without changing is found by it later on the page', async ({ page }) => {
+  // Made with no ePim ID, then met on a page by SKU: it is unchanged and takes the ID.
+  await api(page, 'POST', '/lookups', { batched: false, records: [{ ...PAGE_RECORD, Id: 0, SKU: 'ADOPT-1' }] });
+  const result = await api(page, 'POST', '/lookups', {
+    batched: true,
+    records: [{ ...PAGE_RECORD, Id: 5, SKU: 'ADOPT-1' }, { ...PAGE_RECORD, Id: 5, SKU: 'ADOPT-2' }],
+  });
+  expect(result.actions).toEqual(['unchanged', 'updated']);
+  expect(result.total).toBe(1);
+});
+
+test('a SKU in a different case still finds its product in the one lookup', async ({ page }) => {
+  await api(page, 'POST', '/lookups', { batched: false, records: [{ ...PAGE_RECORD, Id: 0, SKU: 'Case-Sku-1' }] });
+  const result = await api(page, 'POST', '/lookups', { batched: true, records: [{ ...PAGE_RECORD, Id: 0, SKU: 'CASE-SKU-1' }] });
+  expect(result.actions).toEqual(['updated']);
+  expect(result.total).toBe(1);
 });
 
 test('a bad key fails the run with a plain message', async ({ page }) => {

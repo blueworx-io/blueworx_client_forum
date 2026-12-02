@@ -88,35 +88,24 @@ final class EPI_Pull_Writer {
 		}
 
 		$statuses = array( 'publish', 'draft', 'pending', 'private', 'future', 'trash' );
-		$where    = array();
-		$args     = array( 'product' );
+		$values   = array_values( array_unique( array_merge( $epim_ids, $skus ) ) );
+		$args     = array_merge( array( 'product' ), $statuses, array( self::META_VARIATION, '_sku' ), $values );
+		$status_s = implode( ',', array_fill( 0, count( $statuses ), '%s' ) );
+		$value_s  = implode( ',', array_fill( 0, count( $values ), '%s' ) );
+		$sql      = "SELECT p.ID, p.post_status, pm.meta_key, pm.meta_value
+			FROM {$wpdb->postmeta} pm
+			INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+			WHERE p.post_type = %s
+			AND p.post_status IN ( {$status_s} )
+			AND pm.meta_key IN ( %s, %s )
+			AND pm.meta_value IN ( {$value_s} )
+			ORDER BY p.ID ASC";
 
-		$args = array_merge( $args, $statuses );
-
-		if ( $epim_ids ) {
-			$where[] = 'pm.meta_key = %s AND pm.meta_value IN (' . implode( ',', array_fill( 0, count( $epim_ids ), '%s' ) ) . ')';
-			$args    = array_merge( $args, array( self::META_VARIATION ), $epim_ids );
-		}
-
-		if ( $skus ) {
-			$where[] = 'pm.meta_key = %s AND pm.meta_value IN (' . implode( ',', array_fill( 0, count( $skus ), '%s' ) ) . ')';
-			$args    = array_merge( $args, array( '_sku' ), $skus );
-		}
-
-		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Placeholders are built from counted lists above; one query for the whole page is the point.
-		$rows = $wpdb->get_results(
-			$wpdb->prepare(
-				"SELECT p.ID, p.post_status, pm.meta_key, pm.meta_value
-				FROM {$wpdb->postmeta} pm
-				INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
-				WHERE p.post_type = %s
-				AND p.post_status IN (" . implode( ',', array_fill( 0, count( $statuses ), '%s' ) ) . ')
-				AND ( ' . implode( ' OR ', $where ) . ' )
-				ORDER BY p.ID ASC',
-				$args
-			)
-		);
+		// phpcs:disable WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- The only variable parts are lists of %s placeholders counted above; one query for the whole page is the point.
+		$rows = $wpdb->get_results( $wpdb->prepare( $sql, $args ) );
 		// phpcs:enable
+
+		$epim_set = array_flip( $epim_ids );
 
 		$live = array();
 		$any  = array();
@@ -126,7 +115,7 @@ final class EPI_Pull_Writer {
 
 			if ( self::META_VARIATION === $row->meta_key ) {
 				// The lowest product ID wins, as the one-at-a-time lookup does.
-				if ( ! isset( self::$index['epim'][ $row->meta_value ] ) ) {
+				if ( isset( $epim_set[ $row->meta_value ] ) && ! isset( self::$index['epim'][ $row->meta_value ] ) ) {
 					self::$index['epim'][ $row->meta_value ] = $id;
 				}
 
@@ -164,13 +153,17 @@ final class EPI_Pull_Writer {
 	}
 
 	/**
-	 * A SKU as the lookup keys it: the database matches without regard to case.
+	 * A SKU as the lookup keys it. The database matches without regard to case
+	 * and, on most setups, accents, so the key drops both: a row the database
+	 * matched to a requested SKU lands on that SKU's key.
 	 *
 	 * @param string $sku SKU.
 	 * @return string
 	 */
 	private static function sku_key( $sku ) {
-		return function_exists( 'mb_strtolower' ) ? mb_strtolower( trim( (string) $sku ) ) : strtolower( trim( (string) $sku ) );
+		$sku = remove_accents( trim( (string) $sku ) );
+
+		return function_exists( 'mb_strtolower' ) ? mb_strtolower( $sku ) : strtolower( $sku );
 	}
 
 	/**
@@ -196,6 +189,7 @@ final class EPI_Pull_Writer {
 		if ( $id && $product['hidden'] && in_array( $before['status'], array( 'draft', 'trash' ), true ) ) {
 			if ( ! $dry_run ) {
 				self::stamp( $id, $product );
+				self::remember( $id, $product, false );
 			}
 
 			return self::result( 'unchanged', $id, array(), '' );
@@ -212,6 +206,7 @@ final class EPI_Pull_Writer {
 		if ( $id && empty( $changes ) ) {
 			if ( ! $dry_run ) {
 				self::stamp( $id, $product );
+				self::remember( $id, $product, false );
 				self::mark_pictures( $id, $wanted );
 			}
 
@@ -232,7 +227,7 @@ final class EPI_Pull_Writer {
 		}
 
 		self::mark_pictures( (int) $saved, $wanted );
-		self::remember( (int) $saved, $product );
+		self::remember( (int) $saved, $product, isset( $wanted['sku'] ) );
 
 		return self::result( $action, (int) $saved, $changes, '' );
 	}
@@ -770,24 +765,37 @@ final class EPI_Pull_Writer {
 	}
 
 	/**
-	 * Note a product made or matched while a page is being applied, so a later
-	 * record on the same page finds it instead of making a second one.
+	 * Bring the page's lookup in line with a product the pull has just saved or
+	 * stamped, so a later record on the same page finds it by what it holds now:
+	 * its new ePim ID and SKU, and no longer its old ones.
 	 *
-	 * @param int        $id      Product ID.
-	 * @param array|null $product Mapped product, or null.
+	 * @param int   $id      Product ID.
+	 * @param array $product Mapped product.
+	 * @param bool  $sku_set Whether the SKU was written, so the old one is gone.
 	 * @return void
 	 */
-	private static function remember( $id, $product ) {
-		if ( null === self::$index || ! $id || ! is_array( $product ) ) {
+	private static function remember( $id, array $product, $sku_set ) {
+		if ( null === self::$index || ! $id ) {
 			return;
 		}
 
+		$id = (int) $id;
+
+		// Stamping always writes the ePim ID, replacing whatever was there.
+		self::$index['epim'] = array_diff( self::$index['epim'], array( $id ) );
+
 		if ( $product['epim_id'] ) {
-			self::$index['epim'][ (string) $product['epim_id'] ] = (int) $id;
+			self::$index['epim'][ (string) $product['epim_id'] ] = $id;
 		}
 
+		if ( ! $sku_set ) {
+			return;
+		}
+
+		self::$index['sku'] = array_diff( self::$index['sku'], array( $id ) );
+
 		if ( '' !== $product['sku'] ) {
-			self::$index['sku'][ self::sku_key( $product['sku'] ) ] = (int) $id;
+			self::$index['sku'][ self::sku_key( $product['sku'] ) ] = $id;
 		}
 	}
 

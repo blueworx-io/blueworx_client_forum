@@ -43,7 +43,7 @@ be placed anywhere with [forum_product_gallery].
 == Changelog ==
 
 = 1.25.0 =
-* An ePim pull is gentler on the server. It now works in shorter batches (about 5 seconds), rests 10 seconds between them, reads smaller pages from ePim (25 records), and finds each page's products in one database lookup instead of two for every product. Later batches are no longer started by a request to the site: they wait for the server's own timer. Site Health now says whether scheduled jobs run from the server's timer, and how to set it up if not.
+* An ePim pull is gentler on the server. It now works in shorter batches (about 5 seconds), rests 10 seconds between them, reads smaller pages from ePim (25 records), and finds each page's products in one database lookup instead of two for every product. Later batches are no longer started by a request to the site: they wait for the server's own timer. Site Health now says whether scheduled jobs run from the server's timer, and how to set it up if not. A pull waiting for its next batch is no longer failed as timed out.
 
 = 1.24.4 =
 * A search that finds no product code now reads the products once instead of twice. A code the shop's code list is out of date for is still found, and a code that only contains what was typed no longer wins over one that starts with it. A search inside a category is no longer emptied by a product in another category whose code starts with what was typed.
