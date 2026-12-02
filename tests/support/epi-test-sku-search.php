@@ -92,6 +92,9 @@ add_action(
 					if ( $request->get_param( 'without_lookup_table' ) ) {
 						// A shop whose lookup table is missing: only the SKU meta exists.
 						$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}wc_product_meta_lookup" );
+					} elseif ( $request->get_param( 'skip_lookup_row' ) ) {
+						// A lookup table that is out of date: it exists, but this product is not in it.
+						epi_test_ensure_lookup_table();
 					} else {
 						// Where WooCommerce also writes it.
 						$wpdb->insert(

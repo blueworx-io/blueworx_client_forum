@@ -202,6 +202,21 @@ test('a code search still finds products when the shop lookup table is missing',
   await expect(body).toContainText(name);
 });
 
+test('a code search still finds a product the shop lookup table has not caught up with', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  const name = `Stale lookup lamp ${stamp}`;
+  const code = `STL-${stamp}`;
+  // The lookup table exists but has no row for this product, as after an import
+  // that wrote the product's data without updating the table.
+  await makeProduct(page, name, code, '', 0, { skip_lookup_row: true });
+
+  // The lookup finds nothing, so the search falls back to the product's own SKU.
+  const { body } = await searchSql(page, code);
+  await expect(body).toContainText(name);
+});
+
 test('a code search does not show password-protected products to visitors', async ({ page, browser }) => {
   await loginAsAdmin(page);
 

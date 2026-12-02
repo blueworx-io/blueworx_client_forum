@@ -49,8 +49,9 @@ add_action(
  * show (published or private) are returned, so trashed and draft ones do not
  * use up places.
  *
- * If the lookup table cannot be read (WooCommerce's table is missing), the
- * SKUs are read from the product meta instead: slower, but it still finds them.
+ * If the lookup table cannot be read (WooCommerce's table is missing), or finds
+ * no product for the term (it can be out of date), the SKUs are read from the
+ * product meta instead: slower, but a code is never missed because of the table.
  *
  * @param string $term The search term, spaces already removed.
  * @return int[] Product ids in id order, at most 5000.
@@ -109,8 +110,10 @@ function epi_product_ids_by_sku( $term ) {
 		}
 		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 
-		// No error: this source could be read, so its answer stands.
-		if ( '' === $wpdb->last_error ) {
+		// Found something: this source's answer stands. An empty answer is not trusted,
+		// because the lookup table can be out of date (a product imported without it
+		// being updated), so the product's own SKU is checked before giving up.
+		if ( $ids && '' === $wpdb->last_error ) {
 			break;
 		}
 		$ids = array();

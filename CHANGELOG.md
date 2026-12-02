@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.24.3]
+
+### Fixed
+- A product code search no longer misses a product just because WooCommerce's product
+  lookup table is out of date. When the table has no product for the code, the
+  search now reads the products' own codes before giving up.
+
 ## [1.24.2]
 
 ### Fixed
