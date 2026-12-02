@@ -521,8 +521,8 @@ test('a run waiting out its pause is not called dead', async ({ page }) => {
 });
 
 test('a run whose queued batch is overdue is still not called dead', async ({ page }) => {
-  // A quiet site: the batch was due half an hour ago and is still queued for the next visit.
-  const waiting = await api(page, 'POST', '/lock', { minutes_ago: 60, queued_in: -1800 });
+  // A quiet site: the batch was due days ago and is still queued for the next cron run.
+  const waiting = await api(page, 'POST', '/lock', { minutes_ago: 5000, queued_in: -200000 });
   expect((await api(page, 'POST', '/start', {})).error).toBe('epi_pull_running');
   const runs = await api(page, 'GET', '/runs');
   expect(runs.find((r) => Number(r.id) === waiting.run_id).status).toBe('running');
@@ -631,6 +631,24 @@ test('a product in the bin still answers to its SKU after the live one with it i
   // The live one is renamed, then the binned one is found and brought back, not added again.
   expect(result.actions).toEqual(['updated', 'updated', 'updated']);
   expect(result.total).toBe(2);
+});
+
+test('a SKU saved in a different case still matches the same SKU later on the page', async ({ page }) => {
+  await api(page, 'POST', '/lookups', { batched: false, records: [{ ...PAGE_RECORD, Id: 1, SKU: 'SKU-9' }] });
+  const result = await api(page, 'POST', '/lookups', {
+    batched: true,
+    records: [{ ...PAGE_RECORD, Id: 1, SKU: 'Sku-9' }, { ...PAGE_RECORD, Id: 0, SKU: 'SKU-9' }],
+  });
+  expect(result.actions).toEqual(['updated', 'updated']);
+  expect(result.total).toBe(1);
+});
+
+test('a database that cannot run the page lookup falls back to one lookup each and adds nothing twice', async ({ page }) => {
+  await api(page, 'POST', '/lookups', { batched: false, records: [{ ...PAGE_RECORD, Id: 1, SKU: 'FB-1' }] });
+  const result = await api(page, 'POST', '/lookups', { batched: true, break: true, records: [{ ...PAGE_RECORD, Id: 1, SKU: 'FB-1' }] });
+  expect(result.actions).toEqual(['unchanged']);
+  expect(result.total).toBe(1);
+  expect(result.lookups).toBeGreaterThanOrEqual(1);
 });
 
 test('a SKU in a different case still finds its product in the one lookup', async ({ page }) => {

@@ -55,6 +55,14 @@ final class EPI_Pull_Writer {
 	private static $index = null;
 
 	/**
+	 * The mapped products of the page the lookup was made for, so it can be
+	 * made again after a save changes a SKU.
+	 *
+	 * @var array
+	 */
+	private static $page = array();
+
+	/**
 	 * Find every product a page of records names with one query, and warm the
 	 * caches for them, so applying the page does not look each one up again.
 	 *
@@ -64,6 +72,7 @@ final class EPI_Pull_Writer {
 	public static function prefetch( array $products ) {
 		global $wpdb;
 
+		self::$page  = $products;
 		self::$index = array(
 			'epim' => array(),
 			'sku'  => array(),
@@ -108,8 +117,19 @@ final class EPI_Pull_Writer {
 			ORDER BY p.ID ASC";
 
 		// phpcs:disable WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- The only variable parts are lists of %s placeholders counted above; one query for the whole page is the point.
-		$rows = $wpdb->get_results( $wpdb->prepare( $sql, $args ) );
+		$quiet = $wpdb->suppress_errors( true );
+		$rows  = $wpdb->get_results( $wpdb->prepare( $sql, $args ) );
+		$error = $wpdb->last_error;
+		$wpdb->suppress_errors( $quiet );
 		// phpcs:enable
+
+		// A database that cannot compare the asked-for values with the stored
+		// ones (an older character set, say) fails here. Nothing is then known
+		// about the page, so each product is found with its own queries.
+		if ( null === $rows || '' !== $error ) {
+			self::$index = null;
+			return;
+		}
 
 		$epim_set = array_flip( $epim_ids );
 		$sku_set  = array_flip( $skus );
@@ -153,6 +173,19 @@ final class EPI_Pull_Writer {
 	 */
 	public static function forget_prefetch() {
 		self::$index = null;
+		self::$page  = array();
+	}
+
+	/**
+	 * Look the page up again, after a save changed which products hold which
+	 * SKUs. The database decides what counts as the same SKU, so it is asked.
+	 *
+	 * @return void
+	 */
+	private static function refresh_prefetch() {
+		if ( null !== self::$index ) {
+			self::prefetch( self::$page );
+		}
 	}
 
 	/**
@@ -178,7 +211,7 @@ final class EPI_Pull_Writer {
 		if ( $id && $product['hidden'] && in_array( $before['status'], array( 'draft', 'trash' ), true ) ) {
 			if ( ! $dry_run ) {
 				self::stamp( $id, $product );
-				self::remember( $id, $product, false );
+				self::remember_epim( $id, $product );
 			}
 
 			return self::result( 'unchanged', $id, array(), '' );
@@ -195,7 +228,7 @@ final class EPI_Pull_Writer {
 		if ( $id && empty( $changes ) ) {
 			if ( ! $dry_run ) {
 				self::stamp( $id, $product );
-				self::remember( $id, $product, false );
+				self::remember_epim( $id, $product );
 				self::mark_pictures( $id, $wanted );
 			}
 
@@ -216,7 +249,14 @@ final class EPI_Pull_Writer {
 		}
 
 		self::mark_pictures( (int) $saved, $wanted );
-		self::remember( (int) $saved, $product, isset( $wanted['sku'] ) );
+
+		// A new product, or a changed SKU, can change what other records on the
+		// page match, so the page is looked up again; otherwise only the ePim ID is new.
+		if ( isset( $wanted['sku'] ) && ( ! $id || $before['sku'] !== $wanted['sku'] ) ) {
+			self::refresh_prefetch();
+		} else {
+			self::remember_epim( (int) $saved, $product );
+		}
 
 		return self::result( $action, (int) $saved, $changes, '' );
 	}
@@ -762,16 +802,14 @@ final class EPI_Pull_Writer {
 	}
 
 	/**
-	 * Bring the page's lookup in line with a product the pull has just saved or
-	 * stamped, so a later record on the same page finds it by what it holds now:
-	 * its new ePim ID and SKU, and no longer its old ones.
+	 * Note the ePim ID a product has just been stamped with, so a later record
+	 * on the same page finds it by that ID and not by its old one.
 	 *
 	 * @param int   $id      Product ID.
 	 * @param array $product Mapped product.
-	 * @param bool  $sku_set Whether the SKU was written, so the old one is gone.
 	 * @return void
 	 */
-	private static function remember( $id, array $product, $sku_set ) {
+	private static function remember_epim( $id, array $product ) {
 		if ( null === self::$index || ! $id ) {
 			return;
 		}
@@ -783,19 +821,6 @@ final class EPI_Pull_Writer {
 
 		if ( $product['epim_id'] ) {
 			self::$index['epim'][ (string) $product['epim_id'] ] = $id;
-		}
-
-		if ( ! $sku_set ) {
-			return;
-		}
-
-		// The product now holds this SKU alone, and is on the site. Other
-		// products keep the SKUs they had, the bin's among them.
-		self::$index['sku'] = array_diff( self::$index['sku'], array( $id ) );
-		self::$index['bin'] = array_diff( self::$index['bin'], array( $id ) );
-
-		if ( '' !== $product['sku'] ) {
-			self::$index['sku'][ (string) $product['sku'] ] = $id;
 		}
 	}
 

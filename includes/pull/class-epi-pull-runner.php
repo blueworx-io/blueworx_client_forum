@@ -537,7 +537,7 @@ final class EPI_Pull_Runner {
 	}
 
 	/**
-	 * Whether a run has its next batch queued, and not overdue by more than a day.
+	 * Whether a run has its next batch queued, however overdue.
 	 *
 	 * @param int $run_id Run ID.
 	 * @return bool
@@ -551,9 +551,8 @@ final class EPI_Pull_Runner {
 
 		$due = wp_next_scheduled( self::BATCH_HOOK, array( (int) $run_id, (int) $run->batches ) );
 
-		// A batch overdue for a day on a site nobody visits is not coming, but
-		// a quiet site can wait hours for the next visit to run it.
-		return $due && time() - $due <= DAY_IN_SECONDS;
+		// A queued batch will run whenever cron next does, however quiet the site.
+		return (bool) $due;
 	}
 
 	/**

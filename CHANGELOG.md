@@ -41,10 +41,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   matched by the database itself, by its own rules for case and accents, and a
   product in the bin keeps answering to its SKU after a live product with the
   same SKU is renamed.
-- A queued batch that is overdue is still waited for (up to a day), and Site
+- A queued batch that is overdue is still waited for, however late, and Site
   Health does not count a cron run that WordPress started itself, such as the
   one from the Pull now button, as proof the server timer works.
 - Uninstalling removes the saved timer check.
+- If the database cannot run the one-query product lookup (an older character
+  set, for instance), the pull finds each product with its own queries instead
+  of treating them as missing. After a save that adds a product or changes a
+  SKU, the page is looked up again, so SKUs the database counts as equal still
+  match.
 
 ## [1.24.4]
 

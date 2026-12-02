@@ -684,6 +684,15 @@ add_action(
 
 					add_filter( 'query', $count );
 
+					// A database that cannot run the page lookup: it must fall back, not add duplicates.
+					$break = static function ( $sql ) {
+						return false !== strpos( $sql, 'req.asked' ) ? 'SELECT nonsense_column FROM epi_test_no_such_table' : $sql;
+					};
+
+					if ( ! empty( $request['break'] ) ) {
+						add_filter( 'query', $break );
+					}
+
 					if ( ! empty( $request['batched'] ) ) {
 						EPI_Pull_Writer::prefetch( $products );
 					}
@@ -697,6 +706,7 @@ add_action(
 
 					EPI_Pull_Writer::forget_prefetch();
 					remove_filter( 'query', $count );
+					remove_filter( 'query', $break );
 
 					$made = get_posts(
 						array(
