@@ -84,7 +84,8 @@ function epi_product_ids_by_sku( $term ) {
 		$visible .= " AND prod.post_password = ''";
 	}
 
-	// WooCommerce takes a product out of the final results by its visibility terms:
+	// WooCommerce takes a product out of the final results by its visibility terms
+	// (found by name, as WooCommerce does, since a slug can be changed):
 	// "exclude-from-search", and "outofstock" when the shop hides out-of-stock
 	// products. It reads the same terms here, so a product it will drop cannot win
 	// a place or switch off the partial matches.
@@ -95,7 +96,7 @@ function epi_product_ids_by_sku( $term ) {
 	$hidden = array();
 	if ( taxonomy_exists( 'product_visibility' ) ) {
 		foreach ( $slugs as $slug ) {
-			$term = get_term_by( 'slug', $slug, 'product_visibility' );
+			$term = get_term_by( 'name', $slug, 'product_visibility' );
 			if ( $term ) {
 				$hidden[] = absint( $term->term_taxonomy_id );
 			}

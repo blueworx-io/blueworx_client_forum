@@ -239,7 +239,7 @@ test('an out-of-stock product the shop hides does not hide products that contain
   const stamp = Date.now();
   const tag = Math.random().toString(36).slice(2, 8);
   const shownName = `In stock lamp q${tag}`;
-  await makeProduct(page, `Sold out lamp q${tag}`, `STK-${stamp}-1`, '', 0, { out_of_stock: true, hide_out_of_stock: true });
+  await makeProduct(page, `Sold out lamp q${tag}`, `STK-${stamp}-1`, '', 0, { out_of_stock: true, hide_out_of_stock: true, change_visibility_slug: true });
   const shown = await makeProduct(page, shownName, `X-STK-${stamp}`);
 
   const { sql, body } = await searchSql(page, `STK-${stamp}`);

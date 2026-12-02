@@ -106,6 +106,11 @@ add_action(
 					if ( $request->get_param( 'out_of_stock' ) ) {
 						// WooCommerce's out-of-stock visibility term.
 						wp_set_object_terms( $id, 'outofstock', 'product_visibility' );
+						if ( $request->get_param( 'change_visibility_slug' ) ) {
+							// An import can change the term's slug; WooCommerce finds it by name.
+							$term = get_term_by( 'name', 'outofstock', 'product_visibility' );
+							wp_update_term( $term->term_id, 'product_visibility', array( 'slug' => 'oos-renamed-' . $term->term_id ) );
+						}
 					}
 					if ( $request->get_param( 'hide_out_of_stock' ) ) {
 						// The shop setting that hides out-of-stock products from search. Remember
@@ -113,7 +118,7 @@ add_action(
 						if ( false === get_option( 'epi_test_hide_oos_before' ) ) {
 							update_option( 'epi_test_hide_oos_before', array( get_option( 'woocommerce_hide_out_of_stock_items', null ) ), false );
 						}
-						update_option( 'woocommerce_hide_out_of_stock_items', 'yes', false );
+						update_option( 'woocommerce_hide_out_of_stock_items', 'yes' );
 					}
 					if ( $request->get_param( 'hidden_from_search' ) ) {
 						// WooCommerce's "hidden from search" visibility term.
