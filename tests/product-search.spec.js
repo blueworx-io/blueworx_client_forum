@@ -403,7 +403,7 @@ test('cleanup puts the out-of-stock term slug back', async ({ page }) => {
   expect((await res.json()).outofstock_slug).toBe('outofstock');
 });
 
-// A category-filtered search (?s=code&product_cat=slug) is narrowed by WordPress
+// A category-filtered search (?s=code&epi_test_cat=slug) is narrowed by WordPress
 // afterwards, so a product in another category that starts with the code must not
 // push out a product inside the category that holds it.
 test('a code search inside a category is not emptied by a product in another category', async ({ page }) => {
@@ -418,7 +418,26 @@ test('a code search inside a category is not emptied by a product in another cat
   await makeProduct(page, outsideName, `${code}-1`, '', 0, { category: `other-${stamp}` });
   await makeProduct(page, insideName, `X-${code}`, '', 0, { category: slug });
 
-  await page.goto(`/?s=${encodeURIComponent(code)}&product_cat=${slug}`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`/?s=${encodeURIComponent(code)}&epi_test_cat=${slug}`, { waitUntil: 'domcontentloaded' });
+  const body = page.locator('body');
+  await expect(body).toContainText(insideName);
+  await expect(body).not.toContainText(outsideName);
+});
+
+// The same, when a theme or plugin adds the category while the query is being set up.
+test('a code search is not emptied by a category filter added during query setup', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  const tag = Math.random().toString(36).slice(2, 8);
+  const code = `LTE-${stamp}`;
+  const slug = `late-${stamp}`;
+  const outsideName = `Late outside lamp q${tag}`;
+  const insideName = `Late inside lamp q${tag}`;
+  await makeProduct(page, outsideName, `${code}-1`, '', 0, { category: `late-other-${stamp}` });
+  await makeProduct(page, insideName, `X-${code}`, '', 0, { category: slug });
+
+  await page.goto(`/?s=${encodeURIComponent(code)}&epi_test_late_cat=${slug}`, { waitUntil: 'domcontentloaded' });
   const body = page.locator('body');
   await expect(body).toContainText(insideName);
   await expect(body).not.toContainText(outsideName);

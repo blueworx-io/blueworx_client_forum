@@ -23,6 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A code search inside a category (or other filter) only counts products that
   are in that category when deciding whether to look for partial matches, so a
   product elsewhere that starts with the code no longer empties the results.
+- The category filter is read as it stands when the search runs, so a category
+  added by a theme or plugin while the query is being set up counts too.
 - Test cleanup puts the out-of-stock term's slug back to what it was, and the
   missing-lookup-table test sets a real table aside and restores it instead of
   dropping it.

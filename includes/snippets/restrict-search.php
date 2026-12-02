@@ -217,11 +217,16 @@ function epi_search_by_sku( $search, $query ) {
 	// Find the products first, on their own, so the text search below only has
 	// to carry a short list of ids. Checking every SKU inside it made each search
 	// read every product.
-	// WordPress applies a category filter after this, so hand it over now.
-	$tax = array();
-	if ( isset( $query->tax_query ) && $query->tax_query instanceof WP_Tax_Query && ! empty( $query->tax_query->queries ) ) {
-		$tax_query = new WP_Tax_Query( $query->tax_query->queries );
-		$tax       = $tax_query->get_sql( 'prod', 'ID' );
+	// WordPress applies a category filter after this, so hand it over now. It is
+	// worked out again from the query's current variables, on a copy: this filter
+	// runs before WordPress does that itself, so a category a theme or plugin added
+	// in pre_get_posts is not in the query's own filter yet.
+	$tax      = array();
+	$vars     = $query->query_vars;
+	$with_tax = clone $query;
+	$with_tax->parse_tax_query( $vars );
+	if ( $with_tax->tax_query instanceof WP_Tax_Query && ! empty( $with_tax->tax_query->queries ) ) {
+		$tax = $with_tax->tax_query->get_sql( 'prod', 'ID' );
 	}
 
 	$ids = epi_product_ids_by_sku( $term, $tax );

@@ -34,14 +34,16 @@ add_action(
 		if ( ! taxonomy_exists( 'product_visibility' ) ) {
 			register_taxonomy( 'product_visibility', 'product', array( 'public' => false ) );
 		}
-		// WooCommerce's category taxonomy, filterable on a search as ?product_cat=slug.
-		if ( ! taxonomy_exists( 'product_cat' ) ) {
+		// A category-like taxonomy of this fixture's own (the import specs register their
+		// own private product_cat, which would ignore a filter), filterable on a search
+		// as ?epi_test_cat=slug.
+		if ( ! taxonomy_exists( 'epi_test_cat' ) ) {
 			register_taxonomy(
-				'product_cat',
+				'epi_test_cat',
 				'product',
 				array(
 					'public'    => true,
-					'query_var' => 'product_cat',
+					'query_var' => 'epi_test_cat',
 				)
 			);
 		}
@@ -131,6 +133,20 @@ add_filter(
 	2
 );
 
+// A theme or plugin that adds a category filter while the query is being set up
+// (the pre_get_posts hook), as ?epi_test_late_cat=slug does here.
+add_action(
+	'pre_get_posts',
+	static function ( $query ) {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+		if ( ! is_admin() && $query->is_main_query() && $query->is_search() && ! empty( $_GET['epi_test_late_cat'] ) ) {
+			// phpcs:ignore WordPress.Security.NonceVerification.Recommended
+			$query->set( 'epi_test_cat', sanitize_title( wp_unslash( $_GET['epi_test_late_cat'] ) ) );
+		}
+	},
+	20
+);
+
 // POST epi-test/v1/sku-product { title, sku } makes a published product whose
 // SKU is stored where WooCommerce keeps it.
 add_action(
@@ -182,7 +198,7 @@ add_action(
 						update_option( 'woocommerce_hide_out_of_stock_items', 'yes' );
 					}
 					if ( $request->get_param( 'category' ) ) {
-						wp_set_object_terms( $id, (string) $request->get_param( 'category' ), 'product_cat' );
+						wp_set_object_terms( $id, (string) $request->get_param( 'category' ), 'epi_test_cat' );
 					}
 					if ( $request->get_param( 'hidden_from_search' ) ) {
 						// WooCommerce's "hidden from search" visibility term.
@@ -201,8 +217,10 @@ add_action(
 							if ( get_option( 'epi_test_lookup_table_made' ) ) {
 								$wpdb->query( "DROP TABLE IF EXISTS {$table}" );
 							} else {
-								$wpdb->query( "DROP TABLE IF EXISTS {$table}_epi_held" );
-								$wpdb->query( "RENAME TABLE {$table} TO {$table}_epi_held" );
+								// If the rename fails (a backup is already there), stop: nothing is lost.
+								if ( false === $wpdb->query( "RENAME TABLE {$table} TO {$table}_epi_held" ) ) {
+									return new WP_Error( 'epi_test_rename_failed', 'Could not set the lookup table aside.', array( 'status' => 500 ) );
+								}
 								update_option( 'epi_test_lookup_table_held', 1, false );
 							}
 						}
@@ -318,9 +336,17 @@ add_action(
 					// A real lookup table set aside by the missing-table spec goes back.
 					if ( get_option( 'epi_test_lookup_table_held' ) ) {
 						$table = $wpdb->prefix . 'wc_product_meta_lookup';
-						$wpdb->query( "DROP TABLE IF EXISTS {$table}" );
-						$wpdb->query( "RENAME TABLE {$table}_epi_held TO {$table}" );
+						// Only swap back when the set-aside copy is really there.
+						if ( "{$table}_epi_held" === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', "{$table}_epi_held" ) ) ) {
+							$wpdb->query( "DROP TABLE IF EXISTS {$table}" );
+							$wpdb->query( "RENAME TABLE {$table}_epi_held TO {$table}" );
+						}
 						delete_option( 'epi_test_lookup_table_held' );
+					}
+
+					// The categories the search specs made (this taxonomy is the fixture's own).
+					foreach ( (array) get_terms( array( 'taxonomy' => 'epi_test_cat', 'hide_empty' => false, 'fields' => 'ids' ) ) as $cat_id ) {
+						wp_delete_term( (int) $cat_id, 'epi_test_cat' );
 					}
 
 					return array(
