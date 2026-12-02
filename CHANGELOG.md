@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   product's own current code, and if the lookup table is missing, out of date or
   finds nothing, the products' own codes are searched in one query, so a code is
   not missed. A variation's code still finds its parent product. Products a
-  visitor cannot see (password-protected, private, draft, trashed, or hidden from
+  visitor cannot see (password-protected, private, draft, trashed, out of stock when the shop hides
+  those, or hidden from
   search in the catalog) are left out before deciding whether to look for partial
   matches and before the 5000 limit; an author still finds their own private
   products, and a code with any number of leading spaces is found.

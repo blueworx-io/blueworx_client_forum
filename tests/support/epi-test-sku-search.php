@@ -103,6 +103,13 @@ add_action(
 
 					$sku = (string) $request->get_param( 'sku' );
 					update_post_meta( $id, '_sku', $sku );
+					if ( $request->get_param( 'out_of_stock' ) ) {
+						update_post_meta( $id, '_stock_status', 'outofstock' );
+					}
+					if ( $request->get_param( 'hide_out_of_stock' ) ) {
+						// The shop setting that hides out-of-stock products from search.
+						update_option( 'woocommerce_hide_out_of_stock_items', 'yes', false );
+					}
 					if ( $request->get_param( 'hidden_from_search' ) ) {
 						// WooCommerce's "hidden from search" visibility term.
 						wp_set_object_terms( $id, 'exclude-from-search', 'product_visibility' );
@@ -161,6 +168,8 @@ add_action(
 								'role'       => 'author',
 							)
 						);
+						// Marks the account as this fixture's, so cleanup leaves other accounts alone.
+						update_user_meta( $id, '_epi_test_fixture', 1 );
 					}
 					return array( 'id' => (int) $id );
 				},
@@ -190,9 +199,11 @@ add_action(
 					foreach ( $ids as $id ) {
 						wp_delete_post( (int) $id, true );
 					}
+					delete_option( 'woocommerce_hide_out_of_stock_items' );
+
 					// The authors this fixture made.
 					require_once ABSPATH . 'wp-admin/includes/user.php';
-					foreach ( $wpdb->get_col( "SELECT ID FROM {$wpdb->users} WHERE user_login LIKE 'epiauthor%'" ) as $user_id ) {
+					foreach ( $wpdb->get_col( "SELECT user_id FROM {$wpdb->usermeta} WHERE meta_key = '_epi_test_fixture'" ) as $user_id ) {
 						wp_delete_user( (int) $user_id );
 					}
 

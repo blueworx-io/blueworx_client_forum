@@ -56,7 +56,8 @@ add_action(
  * Only products this visitor could see in the results are returned, and that is
  * decided inside each query before the 5000 cap, so hidden products (trashed,
  * draft, password-protected for guests, private for people who may not read
- * them, hidden from search in the catalog) neither use up places nor switch off
+ * them, hidden from search in the catalog, out of stock when the shop hides
+ * those) neither use up places nor switch off
  * the partial matches.
  *
  * @param string $term The search term, spaces already removed.
@@ -88,6 +89,12 @@ function epi_product_ids_by_sku( $term ) {
 	$hidden = taxonomy_exists( 'product_visibility' ) ? get_term_by( 'slug', 'exclude-from-search', 'product_visibility' ) : false;
 	if ( $hidden ) {
 		$visible .= " AND NOT EXISTS ( SELECT 1 FROM {$wpdb->term_relationships} AS tr WHERE tr.object_id = prod.ID AND tr.term_taxonomy_id = " . absint( $hidden->term_taxonomy_id ) . ' )';
+	}
+
+	// WooCommerce can hide out-of-stock products from search, and then drops them
+	// from the final results, so they must not win a place here either.
+	if ( 'yes' === get_option( 'woocommerce_hide_out_of_stock_items' ) ) {
+		$visible .= " AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} AS st WHERE st.post_id = prod.ID AND st.meta_key = '_stock_status' AND st.meta_value = 'outofstock' )";
 	}
 
 	$parent = "INNER JOIN {$wpdb->posts} AS v ON v.ID = s.post_id

@@ -233,6 +233,20 @@ test('a product hidden from search in the catalog does not hide products that co
   expect(sql).toMatch(new RegExp(`ID IN \\(\\s*${shown}\\s*\\)`));
 });
 
+test('an out-of-stock product the shop hides does not hide products that contain the code', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  const tag = Math.random().toString(36).slice(2, 8);
+  const shownName = `In stock lamp q${tag}`;
+  await makeProduct(page, `Sold out lamp q${tag}`, `STK-${stamp}-1`, '', 0, { out_of_stock: true, hide_out_of_stock: true });
+  const shown = await makeProduct(page, shownName, `X-STK-${stamp}`);
+
+  const { sql, body } = await searchSql(page, `STK-${stamp}`);
+  await expect(body).toContainText(shownName);
+  expect(sql).toMatch(new RegExp(`ID IN \\(\\s*${shown}\\s*\\)`));
+});
+
 test('an author can find their own private product by its code', async ({ page, browser }) => {
   await loginAsAdmin(page);
 
