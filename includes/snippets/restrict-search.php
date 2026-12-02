@@ -84,17 +84,25 @@ function epi_product_ids_by_sku( $term ) {
 		$visible .= " AND prod.post_password = ''";
 	}
 
-	// WooCommerce's "hidden from search" visibility term takes a product out of
-	// the final results, so it must not win a place here either.
-	$hidden = taxonomy_exists( 'product_visibility' ) ? get_term_by( 'slug', 'exclude-from-search', 'product_visibility' ) : false;
-	if ( $hidden ) {
-		$visible .= " AND NOT EXISTS ( SELECT 1 FROM {$wpdb->term_relationships} AS tr WHERE tr.object_id = prod.ID AND tr.term_taxonomy_id = " . absint( $hidden->term_taxonomy_id ) . ' )';
-	}
-
-	// WooCommerce can hide out-of-stock products from search, and then drops them
-	// from the final results, so they must not win a place here either.
+	// WooCommerce takes a product out of the final results by its visibility terms:
+	// "exclude-from-search", and "outofstock" when the shop hides out-of-stock
+	// products. It reads the same terms here, so a product it will drop cannot win
+	// a place or switch off the partial matches.
+	$slugs = array( 'exclude-from-search' );
 	if ( 'yes' === get_option( 'woocommerce_hide_out_of_stock_items' ) ) {
-		$visible .= " AND NOT EXISTS ( SELECT 1 FROM {$wpdb->postmeta} AS st WHERE st.post_id = prod.ID AND st.meta_key = '_stock_status' AND st.meta_value = 'outofstock' )";
+		$slugs[] = 'outofstock';
+	}
+	$hidden = array();
+	if ( taxonomy_exists( 'product_visibility' ) ) {
+		foreach ( $slugs as $slug ) {
+			$term = get_term_by( 'slug', $slug, 'product_visibility' );
+			if ( $term ) {
+				$hidden[] = absint( $term->term_taxonomy_id );
+			}
+		}
+	}
+	if ( $hidden ) {
+		$visible .= " AND NOT EXISTS ( SELECT 1 FROM {$wpdb->term_relationships} AS tr WHERE tr.object_id = prod.ID AND tr.term_taxonomy_id IN ( " . implode( ', ', $hidden ) . ' ) )';
 	}
 
 	$parent = "INNER JOIN {$wpdb->posts} AS v ON v.ID = s.post_id

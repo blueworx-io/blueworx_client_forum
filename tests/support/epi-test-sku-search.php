@@ -104,10 +104,15 @@ add_action(
 					$sku = (string) $request->get_param( 'sku' );
 					update_post_meta( $id, '_sku', $sku );
 					if ( $request->get_param( 'out_of_stock' ) ) {
-						update_post_meta( $id, '_stock_status', 'outofstock' );
+						// WooCommerce's out-of-stock visibility term.
+						wp_set_object_terms( $id, 'outofstock', 'product_visibility' );
 					}
 					if ( $request->get_param( 'hide_out_of_stock' ) ) {
-						// The shop setting that hides out-of-stock products from search.
+						// The shop setting that hides out-of-stock products from search. Remember
+						// what it was, so cleanup puts it back rather than deleting it.
+						if ( false === get_option( 'epi_test_hide_oos_before' ) ) {
+							update_option( 'epi_test_hide_oos_before', array( get_option( 'woocommerce_hide_out_of_stock_items', null ) ), false );
+						}
 						update_option( 'woocommerce_hide_out_of_stock_items', 'yes', false );
 					}
 					if ( $request->get_param( 'hidden_from_search' ) ) {
@@ -199,7 +204,15 @@ add_action(
 					foreach ( $ids as $id ) {
 						wp_delete_post( (int) $id, true );
 					}
-					delete_option( 'woocommerce_hide_out_of_stock_items' );
+					$before = get_option( 'epi_test_hide_oos_before' );
+					if ( is_array( $before ) ) {
+						if ( null === $before[0] ) {
+							delete_option( 'woocommerce_hide_out_of_stock_items' );
+						} else {
+							update_option( 'woocommerce_hide_out_of_stock_items', $before[0] );
+						}
+						delete_option( 'epi_test_hide_oos_before' );
+					}
 
 					// The authors this fixture made.
 					require_once ABSPATH . 'wp-admin/includes/user.php';
