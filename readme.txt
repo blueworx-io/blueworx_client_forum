@@ -4,7 +4,7 @@ Tags: woocommerce, elementor, product gallery, product images, site functionalit
 Requires at least: 6.0
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.24.2
+Stable tag: 1.24.4
 License: GPLv2 or later
 
 Site functionality plugin for Forum Lighting: one control centre to switch the WooCommerce gallery, metadata, pricing and more on or off.
@@ -41,6 +41,12 @@ be placed anywhere with [forum_product_gallery].
    category. Save.
 
 == Changelog ==
+
+= 1.24.4 =
+* A search that finds no product code now reads the products once instead of twice. A code the shop's code list is out of date for is still found, and a code that only contains what was typed no longer wins over one that starts with it. A search inside a category is no longer emptied by a product in another category whose code starts with what was typed.
+
+= 1.24.3 =
+* Searching for a product code is fast again. It used to read every product on each search (minutes on the live shop, with the server working flat out); it now looks the code up in the shop's indexed code list first, checks it against the product's current code, and falls back to the products' own codes if that list is out of date. Codes that start with what was typed come first, then codes that contain it.
 
 = 1.24.2 =
 * Returning visitors start the site less often: browsers now keep the picture-saving script for a day instead of 6 hours. Switching the picture cache off takes up to a day to reach them.

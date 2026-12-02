@@ -7,6 +7,48 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.24.4]
+
+### Fixed
+- A product-code search that finds nothing no longer reads the products twice.
+  The code search now looks only for codes that start with what was typed in the
+  indexed lookup table; if that finds nothing (or the table is missing or out of
+  date) the products' own current codes are searched in one query, which ranks
+  codes that start with the search first and keeps codes that merely contain it
+  only when none start with it. Before, a "contains" scan of the lookup table
+  ran first, so a miss scanned twice, and its partial matches were taken from a
+  table that could be out of date.
+- The code search finds WooCommerce's hidden-product term ids with
+  WooCommerce's own wc_get_product_visibility_term_ids() instead of by name.
+- A code search inside a category (or other filter) only counts products that
+  are in that category when deciding whether to look for partial matches, so a
+  product elsewhere that starts with the code no longer empties the results.
+- The category filter is read as it stands when the search runs, so a category
+  added by a theme or plugin while the query is being set up counts too.
+- Test cleanup puts the out-of-stock term's slug back to what it was, and the
+  missing-lookup-table test sets a real table aside and restores it instead of
+  dropping it.
+
+## [1.24.3]
+
+### Fixed
+- Searching for a product code no longer reads every product. The code search
+  added in 1.21.3 compared every product's code inside the text search, so no
+  index could be used and searches for codes like "47542" and "ZN-20944" took
+  minutes and held the server's processor near full. It now finds the codes
+  first in WooCommerce's indexed product lookup table: codes that start with
+  what was typed (a leading space is ignored), and only if there are none,
+  codes that contain it (spaces still ignored). Each hit is checked against the
+  product's own current code, and if the lookup table is missing, out of date or
+  finds nothing, the products' own codes are searched in one query, so a code is
+  not missed. A variation's code still finds its parent product. Products a
+  visitor cannot see (password-protected, private, draft, trashed, out of stock when the shop hides
+  those, or hidden from
+  search in the catalog) are left out before deciding whether to look for partial
+  matches and before the 5000 limit; an author still finds their own private
+  products, and a code with any number of leading spaces is found.
+- Test cleanup for the code search now removes only the products it made.
+
 ## [1.24.2]
 
 ### Changed
