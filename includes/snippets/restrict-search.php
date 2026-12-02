@@ -44,18 +44,20 @@ add_action(
  * some SKUs arrive from ePim with a stray space in them ("VSC-45577- SBRS").
  * A variation's SKU gives its parent product's id.
  *
- * The candidates come from WooCommerce's product lookup table, which holds
- * every product and variation SKU with an index on it, so an ordinary search
- * (a name, or a code nothing has) reads that narrow table only. Each candidate
- * is then checked against the product's own current SKU, because the lookup
- * table can be out of date (an import that changed a SKU without updating it).
- * Only when the lookup table gives no confirmed product, or cannot be read at
- * all, are the products' own SKUs searched: one query, so a code is never
- * missed because the lookup table is wrong.
+ * The matches come from WooCommerce's product lookup table, which holds every
+ * product and variation SKU with an index on it, so an ordinary search (a name,
+ * or a code nothing has) reads that narrow table only. Each hit is confirmed
+ * against the product's own current SKU, because the lookup table can be out of
+ * date (an import that changed a SKU without updating it). Only when the lookup
+ * table gives no confirmed product, or cannot be read at all, are the products'
+ * own SKUs searched, in one query, so a code is never missed because the lookup
+ * table is wrong.
  *
- * Only products this visitor could see in the results are returned, so hidden
- * ones (trashed, draft, password-protected for guests, private for people who
- * cannot read them) do not use up places or switch off the partial matches.
+ * Only products this visitor could see in the results are returned, and that is
+ * decided inside each query before the 5000 cap, so hidden products (trashed,
+ * draft, password-protected for guests, private for people who may not read
+ * them, hidden from search in the catalog) neither use up places nor switch off
+ * the partial matches.
  *
  * @param string $term The search term, spaces already removed.
  * @return int[] Product ids in id order, at most 5000.
@@ -63,95 +65,99 @@ add_action(
 function epi_product_ids_by_sku( $term ) {
 	global $wpdb;
 
-	$like = $wpdb->esc_like( $term );
+	$like  = $wpdb->esc_like( $term );
+	$first = $wpdb->esc_like( function_exists( 'mb_substr' ) ? mb_substr( $term, 0, 1 ) : substr( $term, 0, 1 ) );
 
 	// The statuses and password rule WordPress applies to this visitor's search.
-	$statuses = array( "'publish'" );
-	$object   = get_post_type_object( 'product' );
+	$status  = "prod.post_status = 'publish'";
+	$object  = get_post_type_object( 'product' );
+	$user_id = get_current_user_id();
 	if ( $object && current_user_can( $object->cap->read_private_posts ) ) {
-		$statuses[] = "'private'";
+		$status .= " OR prod.post_status = 'private'";
+	} elseif ( $user_id ) {
+		// Authors can find their own private products.
+		$status .= " OR ( prod.post_status = 'private' AND prod.post_author = {$user_id} )";
 	}
-	$visible = 'prod.post_type = \'product\' AND prod.post_status IN ( ' . implode( ', ', $statuses ) . ' )';
+	$visible = "prod.post_type = 'product' AND ( {$status} )";
 	if ( ! is_user_logged_in() ) {
 		$visible .= " AND prod.post_password = ''";
 	}
 
-	$first = function_exists( 'mb_substr' ) ? mb_substr( $term, 0, 1 ) : substr( $term, 0, 1 );
-	$first = $wpdb->esc_like( $first );
+	// WooCommerce's "hidden from search" visibility term takes a product out of
+	// the final results, so it must not win a place here either.
+	$hidden = taxonomy_exists( 'product_visibility' ) ? get_term_by( 'slug', 'exclude-from-search', 'product_visibility' ) : false;
+	if ( $hidden ) {
+		$visible .= " AND NOT EXISTS ( SELECT 1 FROM {$wpdb->term_relationships} AS tr WHERE tr.object_id = prod.ID AND tr.term_taxonomy_id = " . absint( $hidden->term_taxonomy_id ) . ' )';
+	}
+
+	$parent = "INNER JOIN {$wpdb->posts} AS v ON v.ID = s.post_id
+		INNER JOIN {$wpdb->posts} AS prod ON prod.ID = IF( v.post_parent > 0, v.post_parent, v.ID ) AND {$visible}";
+
+	$lookup = "{$wpdb->prefix}wc_product_meta_lookup";
 
 	// A missing table must be an empty result or the fallback, not an error on the page.
 	$suppress = $wpdb->suppress_errors( true );
-	$lookup   = "{$wpdb->prefix}wc_product_meta_lookup";
 	$ids      = array();
 
 	// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Table and column names only, the term is prepared; a search reads the live data.
 
-	// 1. The indexed lookup table, then the product's own current SKU to confirm.
-	// Starts-with first (the first-letter check uses the index; one or two
-	// leading spaces are allowed for), then contains.
+	// 1. The indexed lookup table, confirmed by the product's own current SKU:
+	// codes that start with the term, then codes that contain it. The first-letter
+	// check (or a leading space, however many) uses the index and spaces are then
+	// ignored, the same way on both sides.
 	$stages = array(
-		array(
-			"SELECT product_id FROM {$lookup} WHERE ( sku LIKE %s OR sku LIKE %s OR sku LIKE %s ) AND REPLACE( sku, ' ', '' ) LIKE %s LIMIT 5000",
-			array( $first . '%', ' ' . $first . '%', '  ' . $first . '%', $like . '%' ),
-			$like . '%',
-		),
-		array(
-			"SELECT product_id FROM {$lookup} WHERE REPLACE( sku, ' ', '' ) LIKE %s LIMIT 5000",
-			array( '%' . $like . '%' ),
-			'%' . $like . '%',
-		),
+		array( "( l.sku LIKE %s OR l.sku LIKE ' %%' ) AND REPLACE( l.sku, ' ', '' ) LIKE %s", array( $first . '%', $like . '%' ), $like . '%' ),
+		array( "REPLACE( l.sku, ' ', '' ) LIKE %s", array( '%' . $like . '%' ), '%' . $like . '%' ),
 	);
 
 	foreach ( $stages as $stage ) {
-		list( $candidate_sql, $args, $confirm_like ) = $stage;
+		list( $where, $args, $confirm ) = $stage;
 
 		$wpdb->last_error = '';
-		$candidates       = array_values( array_filter( array_map( 'absint', (array) $wpdb->get_col( $wpdb->prepare( $candidate_sql, $args ) ) ) ) );
-
-		if ( '' !== $wpdb->last_error ) {
-			break;
-		}
-		if ( ! $candidates ) {
-			continue;
-		}
-
-		$ids = $wpdb->get_col(
+		$ids              = $wpdb->get_col(
 			$wpdb->prepare(
-				"SELECT DISTINCT prod.ID FROM {$wpdb->postmeta} AS s
-				INNER JOIN {$wpdb->posts} AS v ON v.ID = s.post_id
-				INNER JOIN {$wpdb->posts} AS prod ON prod.ID = IF( v.post_parent > 0, v.post_parent, v.ID ) AND {$visible}
-				WHERE s.post_id IN ( " . implode( ', ', $candidates ) . " ) AND s.meta_key = '_sku'
-				AND REPLACE( s.meta_value, ' ', '' ) LIKE %s ORDER BY prod.ID LIMIT 5000",
-				$confirm_like
+				"SELECT DISTINCT prod.ID FROM {$lookup} AS l
+				INNER JOIN {$wpdb->postmeta} AS s ON s.post_id = l.product_id AND s.meta_key = '_sku'
+				{$parent}
+				WHERE {$where} AND REPLACE( s.meta_value, ' ', '' ) LIKE %s
+				ORDER BY prod.ID LIMIT 5000",
+				array_merge( $args, array( $confirm ) )
 			)
 		);
+
+		if ( '' !== $wpdb->last_error ) {
+			$ids = array();
+			break;
+		}
 		if ( $ids ) {
 			break;
 		}
 	}
 
-	// 2. Nothing confirmed, or no lookup table: the products' own SKUs, in one query.
-	// Codes starting with the term still win over codes that only contain it.
+	// 2. Nothing confirmed, or no lookup table: the products' own SKUs, in one
+	// query. Products with a code starting with the term come first, and when
+	// there are any only those are kept, matched by the database's own rules.
 	if ( ! $ids ) {
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
-				"SELECT prod.ID AS id, s.meta_value AS sku FROM {$wpdb->postmeta} AS s
-				INNER JOIN {$wpdb->posts} AS v ON v.ID = s.post_id
-				INNER JOIN {$wpdb->posts} AS prod ON prod.ID = IF( v.post_parent > 0, v.post_parent, v.ID ) AND {$visible}
-				WHERE s.meta_key = '_sku' AND REPLACE( s.meta_value, ' ', '' ) LIKE %s ORDER BY prod.ID LIMIT 5000",
+				"SELECT prod.ID AS id, MAX( REPLACE( s.meta_value, ' ', '' ) LIKE %s ) AS starts
+				FROM {$wpdb->postmeta} AS s
+				{$parent}
+				WHERE s.meta_key = '_sku' AND REPLACE( s.meta_value, ' ', '' ) LIKE %s
+				GROUP BY prod.ID ORDER BY starts DESC, prod.ID LIMIT 5000",
+				$like . '%',
 				'%' . $like . '%'
 			)
 		);
 
-		$starts = array();
-		$all    = array();
+		$ids = array();
 		foreach ( (array) $rows as $row ) {
-			$all[] = $row->id;
-			if ( 0 === stripos( str_replace( ' ', '', (string) $row->sku ), $term ) ) {
-				$starts[] = $row->id;
+			if ( $ids && ! (int) $row->starts && (int) $rows[0]->starts ) {
+				break;
 			}
+			$ids[] = $row->id;
 		}
-		$ids = $starts ? $starts : $all;
+		sort( $ids, SORT_NUMERIC );
 	}
 	// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 

@@ -204,6 +204,68 @@ test('a code with a leading space is found by a start-of-code search', async ({ 
   await expect(body).toContainText(spacedName);
 });
 
+test('a code with many leading spaces is found by a start-of-code search', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  const tag = Math.random().toString(36).slice(2, 8);
+  const plainName = `Plain start lamp q${tag}`;
+  const spacedName = `Three spaces lamp q${tag}`;
+  await makeProduct(page, plainName, `MANY${stamp}-1`);
+  await makeProduct(page, spacedName, `   MANY${stamp}-2`);
+
+  const { body } = await searchSql(page, `MANY${stamp}`);
+  await expect(body).toContainText(plainName);
+  await expect(body).toContainText(spacedName);
+});
+
+test('a product hidden from search in the catalog does not hide products that contain the code', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  const tag = Math.random().toString(36).slice(2, 8);
+  const shownName = `Catalog shown lamp q${tag}`;
+  await makeProduct(page, `Catalog hidden lamp q${tag}`, `CAT-${stamp}-1`, '', 0, { hidden_from_search: true });
+  const shown = await makeProduct(page, shownName, `X-CAT-${stamp}`);
+
+  const { sql, body } = await searchSql(page, `CAT-${stamp}`);
+  await expect(body).toContainText(shownName);
+  expect(sql).toMatch(new RegExp(`ID IN \\(\\s*${shown}\\s*\\)`));
+});
+
+test('an author can find their own private product by its code', async ({ page, browser }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  const login = `epiauthor${stamp}`;
+  const nonce = await page.evaluate(() =>
+    fetch('/wp-admin/admin-ajax.php?action=rest-nonce', { credentials: 'same-origin' }).then((r) =>
+      r.text()
+    )
+  );
+  const res = await page.request.post('/wp-json/epi-test/v1/sku-author', {
+    headers: { 'X-WP-Nonce': nonce },
+    data: { login, password: 'author-pw-' + stamp },
+  });
+  expect(res.ok()).toBeTruthy();
+  const authorId = (await res.json()).id;
+
+  const mine = `My private lamp ${stamp}`;
+  await makeProduct(page, mine, `OWN-${stamp}`, '', 0, { status: 'private', author: authorId });
+
+  const context = await browser.newContext();
+  const authorPage = await context.newPage();
+  await authorPage.goto('/wp-login.php');
+  await authorPage.fill('#user_login', login);
+  await authorPage.fill('#user_pass', 'author-pw-' + stamp);
+  await authorPage.click('#wp-submit');
+  await authorPage.waitForURL(/wp-admin/);
+
+  const { body } = await searchSql(authorPage, `OWN-${stamp}`);
+  await expect(body).toContainText(mine);
+  await context.close();
+});
+
 test('a lookup row for an old SKU is checked against the product current SKU', async ({ page }) => {
   await loginAsAdmin(page);
 

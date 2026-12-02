@@ -26,6 +26,17 @@ add_action(
 	}
 );
 
+// WooCommerce hides a product from search with a term in this taxonomy. Register
+// a bare one so a spec can use it.
+add_action(
+	'init',
+	static function () {
+		if ( ! taxonomy_exists( 'product_visibility' ) ) {
+			register_taxonomy( 'product_visibility', 'product', array( 'public' => false ) );
+		}
+	}
+);
+
 // WooCommerce keeps every product and variation SKU in an indexed lookup table.
 // The harness has no WooCommerce, so make the same table (same name, same
 // columns that matter, same index on sku) for the search to read.
@@ -86,11 +97,16 @@ add_action(
 							'post_parent'   => $parent,
 							'post_title'    => (string) $request->get_param( 'title' ),
 							'post_password' => (string) $request->get_param( 'password' ),
+							'post_author'   => (int) ( $request->get_param( 'author' ) ?: get_current_user_id() ),
 						)
 					);
 
 					$sku = (string) $request->get_param( 'sku' );
 					update_post_meta( $id, '_sku', $sku );
+					if ( $request->get_param( 'hidden_from_search' ) ) {
+						// WooCommerce's "hidden from search" visibility term.
+						wp_set_object_terms( $id, 'exclude-from-search', 'product_visibility' );
+					}
 					// Marks the post as this fixture's, so cleanup leaves other specs' products alone.
 					update_post_meta( $id, '_epi_test_fixture', 1 );
 
@@ -120,6 +136,39 @@ add_action(
 	}
 );
 
+// POST epi-test/v1/sku-author { login, password } makes an author, who may not read
+// other people's private products, and reports the id.
+add_action(
+	'rest_api_init',
+	static function () {
+		register_rest_route(
+			'epi-test/v1',
+			'/sku-author',
+			array(
+				'methods'             => 'POST',
+				'permission_callback' => static function () {
+					return current_user_can( 'manage_options' );
+				},
+				'callback'            => static function ( WP_REST_Request $request ) {
+					$login = (string) $request->get_param( 'login' );
+					$id    = username_exists( $login );
+					if ( ! $id ) {
+						$id = wp_insert_user(
+							array(
+								'user_login' => $login,
+								'user_pass'  => (string) $request->get_param( 'password' ),
+								'user_email' => $login . '@example.test',
+								'role'       => 'author',
+							)
+						);
+					}
+					return array( 'id' => (int) $id );
+				},
+			)
+		);
+	}
+);
+
 // POST epi-test/v1/sku-products-clear removes every product this support made,
 // and the lookup table, so the spec leaves the shared site as it found it. Other
 // specs count the products on the site.
@@ -141,6 +190,12 @@ add_action(
 					foreach ( $ids as $id ) {
 						wp_delete_post( (int) $id, true );
 					}
+					// The authors this fixture made.
+					require_once ABSPATH . 'wp-admin/includes/user.php';
+					foreach ( $wpdb->get_col( "SELECT ID FROM {$wpdb->users} WHERE user_login LIKE 'epiauthor%'" ) as $user_id ) {
+						wp_delete_user( (int) $user_id );
+					}
+
 					if ( get_option( 'epi_test_lookup_table_made' ) ) {
 						$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}wc_product_meta_lookup" );
 						delete_option( 'epi_test_lookup_table_made' );
