@@ -181,13 +181,61 @@ test('products that are trashed or drafts do not take a place in the code lookup
   const stamp = Date.now();
   const code = `STA-${stamp}`;
   const live = await makeProduct(page, `Live lamp ${stamp}`, `${code}-1`);
-  const trashed = await makeProduct(page, `Trashed lamp ${stamp}`, `${code}-2`, '', 0, { status: 'trash' });
-  const draft = await makeProduct(page, `Draft lamp ${stamp}`, `${code}-3`, '', 0, { status: 'draft' });
+  await makeProduct(page, `Trashed lamp ${stamp}`, `${code}-2`, '', 0, { status: 'trash' });
+  await makeProduct(page, `Draft lamp ${stamp}`, `${code}-3`, '', 0, { status: 'draft' });
 
+  // The list holds only the live product, so the trashed and draft ones are out.
   const { sql } = await searchSql(page, code);
   expect(sql).toMatch(new RegExp(`ID IN \\(\\s*${live}\\s*\\)`));
-  expect(sql).not.toContain(String(trashed));
-  expect(sql).not.toContain(String(draft));
+});
+
+test('a code with a leading space is found by a start-of-code search', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  const tag = Math.random().toString(36).slice(2, 8);
+  const plainName = `Tight code lamp q${tag}`;
+  const spacedName = `Leading space lamp q${tag}`;
+  await makeProduct(page, plainName, `LEAD${stamp}-1`);
+  await makeProduct(page, spacedName, ` LEAD${stamp}-2`);
+
+  const { body } = await searchSql(page, `LEAD${stamp}`);
+  await expect(body).toContainText(plainName);
+  await expect(body).toContainText(spacedName);
+});
+
+test('a lookup row for an old SKU is checked against the product current SKU', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  const tag = Math.random().toString(36).slice(2, 8);
+  const staleName = `Renumbered lamp q${tag}`;
+  const currentName = `Current owner lamp q${tag}`;
+  // The lookup table still says OLD for the first product, whose SKU is now NEW.
+  await makeProduct(page, staleName, `NEW-${stamp}`, '', 0, { lookup_sku: `OLD-${stamp}` });
+  await makeProduct(page, currentName, `OLD-${stamp}`);
+
+  const { body } = await searchSql(page, `OLD-${stamp}`);
+  await expect(body).toContainText(currentName);
+  await expect(body).not.toContainText(staleName);
+});
+
+test('a hidden product that starts with the code does not hide products that contain it', async ({ page, browser }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  const tag = Math.random().toString(36).slice(2, 8);
+  const hiddenName = `Locked lamp q${tag}`;
+  const shownName = `Shown lamp q${tag}`;
+  await makeProduct(page, hiddenName, `HID-${stamp}-1`, 'secret');
+  await makeProduct(page, shownName, `X-HID-${stamp}`);
+
+  const visitor = await browser.newContext();
+  const visitorPage = await visitor.newPage();
+  const { body } = await searchSql(visitorPage, `HID-${stamp}`);
+  await expect(body).toContainText(shownName);
+  await expect(body).not.toContainText(hiddenName);
+  await visitor.close();
 });
 
 test('a code search still finds products when the shop lookup table is missing', async ({ page }) => {

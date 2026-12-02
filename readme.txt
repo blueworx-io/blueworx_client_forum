@@ -43,10 +43,10 @@ be placed anywhere with [forum_product_gallery].
 == Changelog ==
 
 = 1.24.3 =
-* A product code is no longer missed when the shop's code list is out of date: if it has no product for the code, the search checks the products' own codes too.
+* Searching for a product code is fast again. It used to read every product on each search (minutes on the live shop, with the server working flat out); it now looks the code up in the shop's indexed code list first, checks it against the product's current code, and falls back to the products' own codes if that list is out of date. Codes that start with what was typed come first, then codes that contain it.
 
 = 1.24.2 =
-* Searching for a product code is fast again. It used to read every product on each search (minutes on the live shop, with the server working flat out); it now looks the code up in the shop's indexed code list first. Codes that start with what was typed come first, then codes that contain it.
+* Returning visitors start the site less often: browsers now keep the picture-saving script for a day instead of 6 hours. Switching the picture cache off takes up to a day to reach them.
 
 = 1.24.1 =
 * No change for visitors. Brings this branch up to date with 1.24.0; the 48-product limit fixes for blocks, shortcodes, attribute pages and small page sizes were already released in 1.23.1.

@@ -33,6 +33,10 @@ function epi_test_ensure_lookup_table() {
 	global $wpdb;
 
 	$table = $wpdb->prefix . 'wc_product_meta_lookup';
+	// Remember that this fixture made the table, so cleanup drops only its own.
+	if ( $table !== $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) ) {
+		update_option( 'epi_test_lookup_table_made', 1, false );
+	}
 	$wpdb->query(
 		"CREATE TABLE IF NOT EXISTS {$table} (
 			product_id bigint(20) NOT NULL,
@@ -87,6 +91,8 @@ add_action(
 
 					$sku = (string) $request->get_param( 'sku' );
 					update_post_meta( $id, '_sku', $sku );
+					// Marks the post as this fixture's, so cleanup leaves other specs' products alone.
+					update_post_meta( $id, '_epi_test_fixture', 1 );
 
 					global $wpdb;
 					if ( $request->get_param( 'without_lookup_table' ) ) {
@@ -101,7 +107,8 @@ add_action(
 							epi_test_ensure_lookup_table(),
 							array(
 								'product_id' => $id,
-								'sku'        => $sku,
+								// A lookup row that disagrees with the product's SKU: an import that changed it.
+								'sku'        => (string) ( $request->get_param( 'lookup_sku' ) ?? $sku ),
 							)
 						);
 					}
@@ -130,11 +137,14 @@ add_action(
 				'callback'            => static function () {
 					global $wpdb;
 
-					$ids = $wpdb->get_col( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_sku'" );
+					$ids = $wpdb->get_col( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_epi_test_fixture'" );
 					foreach ( $ids as $id ) {
 						wp_delete_post( (int) $id, true );
 					}
-					$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}wc_product_meta_lookup" );
+					if ( get_option( 'epi_test_lookup_table_made' ) ) {
+						$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}wc_product_meta_lookup" );
+						delete_option( 'epi_test_lookup_table_made' );
+					}
 
 					return array( 'removed' => count( $ids ) );
 				},

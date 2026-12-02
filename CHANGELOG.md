@@ -10,22 +10,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.24.3]
 
 ### Fixed
-- A product code search no longer misses a product just because WooCommerce's product
-  lookup table is out of date. When the table has no product for the code, the
-  search now reads the products' own codes before giving up.
-
-## [1.24.2]
-
-### Fixed
 - Searching for a product code no longer reads every product. The code search
   added in 1.21.3 compared every product's code inside the text search, so no
   index could be used and searches for codes like "47542" and "ZN-20944" took
   minutes and held the server's processor near full. It now finds the codes
-  first in WooCommerce's indexed product lookup table (or, if that table is
-  missing, from the products' own codes): codes that start with
-  what was typed, and only if there are none, codes that contain it (spaces still
-  ignored). A variation's code still finds its parent product, and
-  password-protected products are still hidden from visitors.
+  first in WooCommerce's indexed product lookup table: codes that start with
+  what was typed (a leading space is ignored), and only if there are none,
+  codes that contain it (spaces still ignored). Each hit is checked against the
+  product's own current code, and if the lookup table is missing, out of date or
+  finds nothing, the products' own codes are searched in one query, so a code is
+  not missed. A variation's code still finds its parent product. Products a
+  visitor cannot see (password-protected, private, draft, trashed) are left out
+  before deciding whether to look for partial matches.
+- Test cleanup for the code search now removes only the products it made.
+
+## [1.24.2]
+
+### Changed
+- Returning visitors start the site less often: browsers now keep the
+  picture-saving script for a day instead of 6 hours. Switching the picture
+  cache off takes up to a day to reach them.
 
 ## [1.24.1]
 

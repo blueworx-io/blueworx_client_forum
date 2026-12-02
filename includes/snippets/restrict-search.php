@@ -39,19 +39,23 @@ add_action(
 /**
  * Ids of the products whose SKU matches a search term.
  *
- * Reads WooCommerce's product lookup table, which holds every product and
- * variation SKU with an index on it. A code that starts with the term is the
- * answer; only when nothing starts with it does it look inside the codes. Spaces
- * are ignored on both sides, because some SKUs arrive from ePim with a stray
- * space in them ("VSC-45577- SBRS"). The first lookup still uses the index: it
- * narrows to codes beginning with the same first letter, then ignores spaces.
- * A variation's SKU gives its parent product's id. Only products the shop can
- * show (published or private) are returned, so trashed and draft ones do not
- * use up places.
+ * A code that starts with the term is the answer; only when nothing starts with
+ * it does it look inside the codes. Spaces are ignored on both sides, because
+ * some SKUs arrive from ePim with a stray space in them ("VSC-45577- SBRS").
+ * A variation's SKU gives its parent product's id.
  *
- * If the lookup table cannot be read (WooCommerce's table is missing), or finds
- * no product for the term (it can be out of date), the SKUs are read from the
- * product meta instead: slower, but a code is never missed because of the table.
+ * The candidates come from WooCommerce's product lookup table, which holds
+ * every product and variation SKU with an index on it, so an ordinary search
+ * (a name, or a code nothing has) reads that narrow table only. Each candidate
+ * is then checked against the product's own current SKU, because the lookup
+ * table can be out of date (an import that changed a SKU without updating it).
+ * Only when the lookup table gives no confirmed product, or cannot be read at
+ * all, are the products' own SKUs searched: one query, so a code is never
+ * missed because the lookup table is wrong.
+ *
+ * Only products this visitor could see in the results are returned, so hidden
+ * ones (trashed, draft, password-protected for guests, private for people who
+ * cannot read them) do not use up places or switch off the partial matches.
  *
  * @param string $term The search term, spaces already removed.
  * @return int[] Product ids in id order, at most 5000.
@@ -59,69 +63,101 @@ add_action(
 function epi_product_ids_by_sku( $term ) {
 	global $wpdb;
 
-	$like  = $wpdb->esc_like( $term );
-	$first = $wpdb->esc_like( function_exists( 'mb_substr' ) ? mb_substr( $term, 0, 1 ) : substr( $term, 0, 1 ) );
+	$like = $wpdb->esc_like( $term );
 
-	$sources = array(
-		// WooCommerce's lookup table: indexed, one row per product or variation.
-		array(
-			"{$wpdb->prefix}wc_product_meta_lookup AS s INNER JOIN {$wpdb->posts} AS v ON v.ID = s.product_id",
-			's.sku',
-			'',
-		),
-		// Fallback: the SKU post meta itself.
-		array(
-			"{$wpdb->postmeta} AS s INNER JOIN {$wpdb->posts} AS v ON v.ID = s.post_id",
-			's.meta_value',
-			"AND s.meta_key = '_sku'",
-		),
-	);
+	// The statuses and password rule WordPress applies to this visitor's search.
+	$statuses = array( "'publish'" );
+	$object   = get_post_type_object( 'product' );
+	if ( $object && current_user_can( $object->cap->read_private_posts ) ) {
+		$statuses[] = "'private'";
+	}
+	$visible = 'prod.post_type = \'product\' AND prod.post_status IN ( ' . implode( ', ', $statuses ) . ' )';
+	if ( ! is_user_logged_in() ) {
+		$visible .= " AND prod.post_password = ''";
+	}
+
+	$first = function_exists( 'mb_substr' ) ? mb_substr( $term, 0, 1 ) : substr( $term, 0, 1 );
+	$first = $wpdb->esc_like( $first );
 
 	// A missing table must be an empty result or the fallback, not an error on the page.
 	$suppress = $wpdb->suppress_errors( true );
+	$lookup   = "{$wpdb->prefix}wc_product_meta_lookup";
 	$ids      = array();
 
-	foreach ( $sources as $source ) {
-		list( $from, $sku, $extra ) = $source;
+	// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Table and column names only, the term is prepared; a search reads the live data.
 
-		$select = "SELECT DISTINCT prod.ID FROM {$from}
-			INNER JOIN {$wpdb->posts} AS prod ON prod.ID = IF( v.post_parent > 0, v.post_parent, v.ID )
-				AND prod.post_type = 'product' AND prod.post_status IN ( 'publish', 'private' )";
-		$tail   = 'ORDER BY prod.ID LIMIT 5000';
+	// 1. The indexed lookup table, then the product's own current SKU to confirm.
+	// Starts-with first (the first-letter check uses the index; one or two
+	// leading spaces are allowed for), then contains.
+	$stages = array(
+		array(
+			"SELECT product_id FROM {$lookup} WHERE ( sku LIKE %s OR sku LIKE %s OR sku LIKE %s ) AND REPLACE( sku, ' ', '' ) LIKE %s LIMIT 5000",
+			array( $first . '%', ' ' . $first . '%', '  ' . $first . '%', $like . '%' ),
+			$like . '%',
+		),
+		array(
+			"SELECT product_id FROM {$lookup} WHERE REPLACE( sku, ' ', '' ) LIKE %s LIMIT 5000",
+			array( '%' . $like . '%' ),
+			'%' . $like . '%',
+		),
+	);
+
+	foreach ( $stages as $stage ) {
+		list( $candidate_sql, $args, $confirm_like ) = $stage;
 
 		$wpdb->last_error = '';
+		$candidates       = array_values( array_filter( array_map( 'absint', (array) $wpdb->get_col( $wpdb->prepare( $candidate_sql, $args ) ) ) ) );
 
-		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Table and column names only, the term is prepared; a search reads the live data.
+		if ( '' !== $wpdb->last_error ) {
+			break;
+		}
+		if ( ! $candidates ) {
+			continue;
+		}
+
 		$ids = $wpdb->get_col(
 			$wpdb->prepare(
-				"{$select} WHERE {$sku} LIKE %s AND REPLACE( {$sku}, ' ', '' ) LIKE %s {$extra} {$tail}",
-				$first . '%',
-				$like . '%'
+				"SELECT DISTINCT prod.ID FROM {$wpdb->postmeta} AS s
+				INNER JOIN {$wpdb->posts} AS v ON v.ID = s.post_id
+				INNER JOIN {$wpdb->posts} AS prod ON prod.ID = IF( v.post_parent > 0, v.post_parent, v.ID ) AND {$visible}
+				WHERE s.post_id IN ( " . implode( ', ', $candidates ) . " ) AND s.meta_key = '_sku'
+				AND REPLACE( s.meta_value, ' ', '' ) LIKE %s ORDER BY prod.ID LIMIT 5000",
+				$confirm_like
+			)
+		);
+		if ( $ids ) {
+			break;
+		}
+	}
+
+	// 2. Nothing confirmed, or no lookup table: the products' own SKUs, in one query.
+	// Codes starting with the term still win over codes that only contain it.
+	if ( ! $ids ) {
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT prod.ID AS id, s.meta_value AS sku FROM {$wpdb->postmeta} AS s
+				INNER JOIN {$wpdb->posts} AS v ON v.ID = s.post_id
+				INNER JOIN {$wpdb->posts} AS prod ON prod.ID = IF( v.post_parent > 0, v.post_parent, v.ID ) AND {$visible}
+				WHERE s.meta_key = '_sku' AND REPLACE( s.meta_value, ' ', '' ) LIKE %s ORDER BY prod.ID LIMIT 5000",
+				'%' . $like . '%'
 			)
 		);
 
-		if ( ! $ids && '' === $wpdb->last_error ) {
-			$ids = $wpdb->get_col(
-				$wpdb->prepare(
-					"{$select} WHERE REPLACE( {$sku}, ' ', '' ) LIKE %s {$extra} {$tail}",
-					'%' . $like . '%'
-				)
-			);
+		$starts = array();
+		$all    = array();
+		foreach ( (array) $rows as $row ) {
+			$all[] = $row->id;
+			if ( 0 === stripos( str_replace( ' ', '', (string) $row->sku ), $term ) ) {
+				$starts[] = $row->id;
+			}
 		}
-		// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
-
-		// Found something: this source's answer stands. An empty answer is not trusted,
-		// because the lookup table can be out of date (a product imported without it
-		// being updated), so the product's own SKU is checked before giving up.
-		if ( $ids && '' === $wpdb->last_error ) {
-			break;
-		}
-		$ids = array();
+		$ids = $starts ? $starts : $all;
 	}
+	// phpcs:enable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching
 
 	$wpdb->suppress_errors( $suppress );
 
-	return array_values( array_filter( array_map( 'absint', (array) $ids ) ) );
+	return array_values( array_unique( array_filter( array_map( 'absint', (array) $ids ) ) ) );
 }
 
 /**
