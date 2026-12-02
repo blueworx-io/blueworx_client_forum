@@ -341,6 +341,68 @@ test('a code search still finds a product the shop lookup table has not caught u
   await expect(body).toContainText(name);
 });
 
+// A search must not read through the products more than once, and a search that
+// finds nothing is the case that used to read them twice (the lookup table, then
+// the products' own SKUs). That doubled the slowness this fix is about.
+test('a search that finds nothing scans the products only once', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  await makeProduct(page, `Scan count lamp ${stamp}`, `SCN-${stamp}`);
+
+  const res = await page.goto(`/?s=${encodeURIComponent(`NOPE-${stamp}`)}`, { waitUntil: 'domcontentloaded' });
+  expect(Number(res.headers()['x-epi-test-sku-scans'])).toBe(1);
+});
+
+// The lookup table can be out of date. A product it has no row for, whose own
+// SKU starts with the search, must win over one that merely contains it.
+test('a partial match is not accepted before the products current SKUs are checked', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  const tag = Math.random().toString(36).slice(2, 8);
+  const code = `PRT-${stamp}`;
+  const startsName = `Starts but not in lookup lamp q${tag}`;
+  const containsName = `Contains and in lookup lamp q${tag}`;
+  await makeProduct(page, containsName, `X-${code}`);
+  await makeProduct(page, startsName, `${code}-1`, '', 0, { skip_lookup_row: true });
+
+  const { body } = await searchSql(page, code);
+  await expect(body).toContainText(startsName);
+  await expect(body).not.toContainText(containsName);
+});
+
+// WooCommerce has its own lookup for the ids of its visibility terms, which the
+// search must use rather than finding the terms by name itself.
+test('the code search asks WooCommerce for its product visibility term ids', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  await makeProduct(page, `Visibility ids lamp ${stamp}`, `VIS-${stamp}`);
+
+  const res = await page.goto(`/?s=${encodeURIComponent(`VIS-${stamp}`)}`, { waitUntil: 'domcontentloaded' });
+  expect(Number(res.headers()['x-epi-test-visibility-calls'])).toBeGreaterThanOrEqual(1);
+});
+
+// A spec that renames WooCommerce's out-of-stock term must leave it as it found it.
+test('cleanup puts the out-of-stock term slug back', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  await makeProduct(page, `Slug restore lamp ${stamp}`, `SLG-${stamp}`, '', 0, { out_of_stock: true, change_visibility_slug: true });
+
+  const nonce = await page.evaluate(() =>
+    fetch('/wp-admin/admin-ajax.php?action=rest-nonce', { credentials: 'same-origin' }).then((r) =>
+      r.text()
+    )
+  );
+  const res = await page.request.post('/wp-json/epi-test/v1/sku-products-clear', {
+    headers: { 'X-WP-Nonce': nonce },
+  });
+  expect(res.ok()).toBeTruthy();
+  expect((await res.json()).outofstock_slug).toBe('outofstock');
+});
+
 test('a code search does not show password-protected products to visitors', async ({ page, browser }) => {
   await loginAsAdmin(page);
 

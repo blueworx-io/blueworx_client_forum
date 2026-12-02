@@ -60,6 +60,50 @@ function epi_test_ensure_lookup_table() {
 	return $table;
 }
 
+// WooCommerce's own lookup of its visibility term ids, keyed by term name. The
+// harness has no WooCommerce, so stand in for it the way WooCommerce writes it, and
+// count the calls so a spec can check the search asks WooCommerce rather than
+// finding the terms itself.
+if ( ! function_exists( 'wc_get_product_visibility_term_ids' ) ) {
+	function wc_get_product_visibility_term_ids() {
+		$GLOBALS['epi_test_visibility_calls'] = ( $GLOBALS['epi_test_visibility_calls'] ?? 0 ) + 1;
+		if ( ! taxonomy_exists( 'product_visibility' ) ) {
+			return array();
+		}
+		$ids = array();
+		foreach ( (array) get_terms(
+			array(
+				'taxonomy'   => 'product_visibility',
+				'hide_empty' => false,
+			)
+		) as $term ) {
+			$ids[ $term->name ] = absint( $term->term_taxonomy_id );
+		}
+		return wp_parse_args(
+			$ids,
+			array(
+				'exclude-from-search' => 0,
+				'outofstock'          => 0,
+			)
+		);
+	}
+}
+
+// Count the queries that read through the SKUs with a "contains" match (a leading
+// wildcard, which no index can serve): each one is a scan of the products. A search
+// must not scan twice.
+add_filter(
+	'query',
+	static function ( $sql ) {
+		global $wpdb, $epi_test_sku_scans;
+		$plain = $wpdb->remove_placeholder_escape( $sql );
+		if ( preg_match( "/LIKE '%[^']/", $plain ) && ( false !== strpos( $plain, '_sku' ) || false !== strpos( $plain, 'wc_product_meta_lookup' ) ) ) {
+			$epi_test_sku_scans = ( $epi_test_sku_scans ?? 0 ) + 1;
+		}
+		return $sql;
+	}
+);
+
 // Report the search query WordPress ran, so a spec can check it does not scan
 // every product. Header values cannot hold newlines, so they are squashed.
 add_filter(
@@ -67,6 +111,8 @@ add_filter(
 	static function ( $request, $query ) {
 		if ( $query->is_main_query() && $query->is_search() && ! headers_sent() ) {
 			header( 'X-Epi-Test-Search-Sql: ' . preg_replace( '/\s+/', ' ', $request ) );
+			header( 'X-Epi-Test-Sku-Scans: ' . (int) ( $GLOBALS['epi_test_sku_scans'] ?? 0 ) );
+			header( 'X-Epi-Test-Visibility-Calls: ' . (int) ( $GLOBALS['epi_test_visibility_calls'] ?? 0 ) );
 		}
 		return $request;
 	},
@@ -109,6 +155,10 @@ add_action(
 						if ( $request->get_param( 'change_visibility_slug' ) ) {
 							// An import can change the term's slug; WooCommerce finds it by name.
 							$term = get_term_by( 'name', 'outofstock', 'product_visibility' );
+							// Remember the slug it had, so cleanup puts back exactly that.
+							if ( false === get_option( 'epi_test_oos_slug_before' ) ) {
+								update_option( 'epi_test_oos_slug_before', array( $term->slug ), false );
+							}
 							wp_update_term( $term->term_id, 'product_visibility', array( 'slug' => 'oos-renamed-' . $term->term_id ) );
 						}
 					}
@@ -219,6 +269,17 @@ add_action(
 						delete_option( 'epi_test_hide_oos_before' );
 					}
 
+					// The out-of-stock term's slug, if a spec renamed it: back to what it was.
+					$slug_before = get_option( 'epi_test_oos_slug_before' );
+					if ( is_array( $slug_before ) ) {
+						$term = get_term_by( 'name', 'outofstock', 'product_visibility' );
+						if ( $term ) {
+							wp_update_term( $term->term_id, 'product_visibility', array( 'slug' => $slug_before[0] ) );
+						}
+						delete_option( 'epi_test_oos_slug_before' );
+					}
+					$term = get_term_by( 'name', 'outofstock', 'product_visibility' );
+
 					// The authors this fixture made.
 					require_once ABSPATH . 'wp-admin/includes/user.php';
 					foreach ( $wpdb->get_col( "SELECT user_id FROM {$wpdb->usermeta} WHERE meta_key = '_epi_test_fixture'" ) as $user_id ) {
@@ -230,7 +291,10 @@ add_action(
 						delete_option( 'epi_test_lookup_table_made' );
 					}
 
-					return array( 'removed' => count( $ids ) );
+					return array(
+						'removed'         => count( $ids ),
+						'outofstock_slug' => $term ? $term->slug : null,
+					);
 				},
 			)
 		);

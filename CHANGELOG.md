@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.24.4]
+
+### Fixed
+- A product-code search that finds nothing no longer reads the products twice.
+  The code search now looks only for codes that start with what was typed in the
+  indexed lookup table; if that finds nothing (or the table is missing or out of
+  date) the products' own current codes are searched in one query, which ranks
+  codes that start with the search first and keeps codes that merely contain it
+  only when none start with it. Before, a "contains" scan of the lookup table
+  ran first, so a miss scanned twice, and its partial matches were taken from a
+  table that could be out of date.
+- The code search finds WooCommerce's hidden-product term ids with
+  WooCommerce's own wc_get_product_visibility_term_ids() instead of by name.
+- Test cleanup puts the out-of-stock term's slug back to what it was.
+
 ## [1.24.3]
 
 ### Fixed

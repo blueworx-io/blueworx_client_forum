@@ -44,14 +44,17 @@ add_action(
  * some SKUs arrive from ePim with a stray space in them ("VSC-45577- SBRS").
  * A variation's SKU gives its parent product's id.
  *
- * The matches come from WooCommerce's product lookup table, which holds every
- * product and variation SKU with an index on it, so an ordinary search (a name,
- * or a code nothing has) reads that narrow table only. Each hit is confirmed
- * against the product's own current SKU, because the lookup table can be out of
- * date (an import that changed a SKU without updating it). Only when the lookup
- * table gives no confirmed product, or cannot be read at all, are the products'
- * own SKUs searched, in one query, so a code is never missed because the lookup
- * table is wrong.
+ * The codes that start with the term come from WooCommerce's product lookup
+ * table, which holds every product and variation SKU with an index on it, so the
+ * usual search (a whole code, or the start of one) reads a few rows only. Each
+ * hit is confirmed against the product's own current SKU, because the lookup
+ * table can be out of date (an import that changed a SKU without updating it).
+ * When that finds nothing, or the lookup table cannot be read at all, the
+ * products' own SKUs are searched, in one query that ranks codes starting with
+ * the term first and keeps the codes that contain it only when none start with
+ * it. That is the one and only scan, however the search ends, so a search that
+ * finds nothing never reads the products twice, and a partial match is never
+ * taken from a lookup table that might be out of date.
  *
  * Only products this visitor could see in the results are returned, and that is
  * decided inside each query before the 5000 cap, so hidden products (trashed,
@@ -84,21 +87,21 @@ function epi_product_ids_by_sku( $term ) {
 		$visible .= " AND prod.post_password = ''";
 	}
 
-	// WooCommerce takes a product out of the final results by its visibility terms
-	// (found by name, as WooCommerce does, since a slug can be changed):
+	// WooCommerce takes a product out of the final results by its visibility terms:
 	// "exclude-from-search", and "outofstock" when the shop hides out-of-stock
-	// products. It reads the same terms here, so a product it will drop cannot win
-	// a place or switch off the partial matches.
-	$slugs = array( 'exclude-from-search' );
+	// products. It reads the same terms here, using WooCommerce's own lookup of
+	// their ids, so a product it will drop cannot win a place or switch off the
+	// partial matches.
+	$names = array( 'exclude-from-search' );
 	if ( 'yes' === get_option( 'woocommerce_hide_out_of_stock_items' ) ) {
-		$slugs[] = 'outofstock';
+		$names[] = 'outofstock';
 	}
 	$hidden = array();
-	if ( taxonomy_exists( 'product_visibility' ) ) {
-		foreach ( $slugs as $slug ) {
-			$term = get_term_by( 'name', $slug, 'product_visibility' );
-			if ( $term ) {
-				$hidden[] = absint( $term->term_taxonomy_id );
+	if ( function_exists( 'wc_get_product_visibility_term_ids' ) ) {
+		$term_ids = wc_get_product_visibility_term_ids();
+		foreach ( $names as $name ) {
+			if ( ! empty( $term_ids[ $name ] ) ) {
+				$hidden[] = absint( $term_ids[ $name ] );
 			}
 		}
 	}
@@ -118,41 +121,32 @@ function epi_product_ids_by_sku( $term ) {
 	// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Table and column names only, the term is prepared; a search reads the live data.
 
 	// 1. The indexed lookup table, confirmed by the product's own current SKU:
-	// codes that start with the term, then codes that contain it. The first-letter
-	// check (or a leading space, however many) uses the index and spaces are then
-	// ignored, the same way on both sides.
-	$stages = array(
-		array( "( l.sku LIKE %s OR l.sku LIKE ' %%' ) AND REPLACE( l.sku, ' ', '' ) LIKE %s", array( $first . '%', $like . '%' ), $like . '%' ),
-		array( "REPLACE( l.sku, ' ', '' ) LIKE %s", array( '%' . $like . '%' ), '%' . $like . '%' ),
+	// codes that start with the term. The first-letter check (or a leading space,
+	// however many) uses the index and spaces are then ignored, the same way on
+	// both sides. No "contains" match is tried here: it would scan this table, and
+	// step 2 would then scan the products a second time.
+	$wpdb->last_error = '';
+	$ids              = $wpdb->get_col(
+		$wpdb->prepare(
+			"SELECT DISTINCT prod.ID FROM {$lookup} AS l
+			INNER JOIN {$wpdb->postmeta} AS s ON s.post_id = l.product_id AND s.meta_key = '_sku'
+			{$parent}
+			WHERE ( l.sku LIKE %s OR l.sku LIKE ' %%' ) AND REPLACE( l.sku, ' ', '' ) LIKE %s
+			AND REPLACE( s.meta_value, ' ', '' ) LIKE %s
+			ORDER BY prod.ID LIMIT 5000",
+			$first . '%',
+			$like . '%',
+			$like . '%'
+		)
 	);
-
-	foreach ( $stages as $stage ) {
-		list( $where, $args, $confirm ) = $stage;
-
-		$wpdb->last_error = '';
-		$ids              = $wpdb->get_col(
-			$wpdb->prepare(
-				"SELECT DISTINCT prod.ID FROM {$lookup} AS l
-				INNER JOIN {$wpdb->postmeta} AS s ON s.post_id = l.product_id AND s.meta_key = '_sku'
-				{$parent}
-				WHERE {$where} AND REPLACE( s.meta_value, ' ', '' ) LIKE %s
-				ORDER BY prod.ID LIMIT 5000",
-				array_merge( $args, array( $confirm ) )
-			)
-		);
-
-		if ( '' !== $wpdb->last_error ) {
-			$ids = array();
-			break;
-		}
-		if ( $ids ) {
-			break;
-		}
+	if ( '' !== $wpdb->last_error ) {
+		$ids = array();
 	}
 
 	// 2. Nothing confirmed, or no lookup table: the products' own SKUs, in one
-	// query. Products with a code starting with the term come first, and when
-	// there are any only those are kept, matched by the database's own rules.
+	// query, the only scan. Products with a code starting with the term come
+	// first, and when there are any only those are kept, matched by the
+	// database's own rules.
 	if ( ! $ids ) {
 		$rows = $wpdb->get_results(
 			$wpdb->prepare(
