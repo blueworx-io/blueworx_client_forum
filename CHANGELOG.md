@@ -7,6 +7,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.25.0]
+
+### Changed
+- An ePim pull no longer keeps the server busy while it runs. Batches work for
+  about 5 seconds (was 20), then the next batch waits 10 seconds before it is
+  due, and pages from ePim hold 25 records (was 50). The pause, the batch
+  length and the page size can still be changed with the epi_pull_batch_pause,
+  epi_pull_batch_seconds and epi_pull_page_size filters.
+- Each page's products are found with one database query (by ePim id and SKU)
+  and their data is loaded together, instead of two lookups for every product.
+  Two records for the same new product on one page still make one product.
+- After the first batch, a pull no longer starts the next batch by sending a
+  request to wp-cron.php at once. The next batch is due after the pause and is
+  run by the next cron run: the server's own timer on a site set up for it.
+  Pressing "pull now" still starts the first batch straight away.
+
+### Added
+- A Site Health check, "Scheduled jobs run from the server's own timer". It
+  recommends setting DISABLE_WP_CRON in wp-config.php and calling wp-cron.php
+  from the server's timer every minute when scheduled jobs are still started by
+  visitors. With DISABLE_WP_CRON set it only says all is well once a cron run
+  has been seen in the last 15 minutes; otherwise it says nothing has run the
+  jobs lately. Without that timer a pull on a quiet site waits for the next visit.
+
+### Fixed
+- A pull whose next batch is queued and waiting out its pause (or for the next
+  cron run) is no longer failed as "timed out" after 20 minutes, so starting
+  another pull in that time says one is already running.
+- Within one page, a product that is renamed, or that takes its ePim ID without
+  other changes, is found by its new details and not its old ones, so a later
+  record on the page makes a new product or updates the right one. SKUs are
+  matched by the database itself, by its own rules for case and accents, and a
+  product in the bin keeps answering to its SKU after a live product with the
+  same SKU is renamed.
+- A queued batch that is overdue is still waited for, however late, and Site
+  Health does not count a cron run that WordPress started itself, such as the
+  one from the Pull now button, as proof the server timer works.
+- Uninstalling removes the saved timer check.
+- If the database cannot run the one-query product lookup (an older character
+  set, for instance), the pull finds each product with its own queries instead
+  of treating them as missing. After a save that changes a SKU or brings a
+  product out of the bin, the page is looked up again. A new product costs no
+  extra lookup unless a later record on the page has the same letters in other
+  case or accents; then the database is asked, so SKUs it counts as equal still
+  match.
+- Clearing records older than 90 days leaves a pull that is still running (with
+  a batch queued) alone.
+
 ## [1.24.4]
 
 ### Fixed

@@ -44,6 +44,162 @@ final class EPI_Pull_Writer {
 	);
 
 	/**
+	 * The products of the page being applied, looked up in one go: ePim id =>
+	 * product ID ('epim'), SKU => product ID for products on the site ('sku')
+	 * and for products in the bin ('bin'), all keyed by the value the page asked
+	 * for. Null when no page has been looked up, and each product is then found
+	 * with its own queries.
+	 *
+	 * @var array|null
+	 */
+	private static $index = null;
+
+	/**
+	 * The mapped products of the page the lookup was made for, so it can be
+	 * made again after a save changes a SKU.
+	 *
+	 * @var array
+	 */
+	private static $page = array();
+
+	/**
+	 * Folded SKUs of products made since the page was last looked up. A record
+	 * that finds nothing and folds the same may be the same SKU to the
+	 * database, so only then is the page looked up again.
+	 *
+	 * @var array
+	 */
+	private static $added = array();
+
+	/**
+	 * Find every product a page of records names with one query, and warm the
+	 * caches for them, so applying the page does not look each one up again.
+	 *
+	 * @param array $products Mapped products, from EPI_Pull_Mapper::map().
+	 * @return void
+	 */
+	public static function prefetch( array $products ) {
+		global $wpdb;
+
+		self::$page  = $products;
+		self::$added = array();
+		self::$index = array(
+			'epim' => array(),
+			'sku'  => array(),
+			'bin'  => array(),
+		);
+
+		$epim_ids = array();
+		$skus     = array();
+
+		foreach ( $products as $product ) {
+			if ( ! empty( $product['epim_id'] ) ) {
+				$epim_ids[] = (string) $product['epim_id'];
+			}
+
+			if ( '' !== $product['sku'] ) {
+				$skus[] = $product['sku'];
+			}
+		}
+
+		$epim_ids = array_values( array_unique( $epim_ids ) );
+		$skus     = array_values( array_unique( $skus ) );
+
+		if ( ! $epim_ids && ! $skus ) {
+			return;
+		}
+
+		$statuses = array( 'publish', 'draft', 'pending', 'private', 'future', 'trash' );
+		$values   = array_values( array_unique( array_merge( $epim_ids, $skus ) ) );
+		$args     = array_merge( $values, array( 'product' ), $statuses, array( self::META_VARIATION, '_sku' ) );
+		$asked    = implode( ' UNION ALL ', array_fill( 0, count( $values ), 'SELECT %s AS asked' ) );
+		$status_s = implode( ',', array_fill( 0, count( $statuses ), '%s' ) );
+
+		// The database does the matching, by its own rules for case and accents,
+		// and says which asked-for value each product matched.
+		$sql = "SELECT p.ID, p.post_status, pm.meta_key, req.asked
+			FROM ( {$asked} ) req
+			INNER JOIN {$wpdb->postmeta} pm ON pm.meta_value = req.asked
+			INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+			WHERE p.post_type = %s
+			AND p.post_status IN ( {$status_s} )
+			AND pm.meta_key IN ( %s, %s )
+			ORDER BY p.ID ASC";
+
+		// phpcs:disable WordPress.DB.PreparedSQL.NotPrepared, WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.PreparedSQLPlaceholders.ReplacementsWrongNumber, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- The only variable parts are lists of %s placeholders counted above; one query for the whole page is the point.
+		$quiet = $wpdb->suppress_errors( true );
+		$rows  = $wpdb->get_results( $wpdb->prepare( $sql, $args ) );
+		$error = $wpdb->last_error;
+		$wpdb->suppress_errors( $quiet );
+		// phpcs:enable
+
+		// A database that cannot compare the asked-for values with the stored
+		// ones (an older character set, say) fails here. Nothing is then known
+		// about the page, so each product is found with its own queries.
+		if ( null === $rows || '' !== $error ) {
+			self::$index = null;
+			return;
+		}
+
+		$epim_set = array_flip( $epim_ids );
+		$sku_set  = array_flip( $skus );
+
+		foreach ( (array) $rows as $row ) {
+			$id    = (int) $row->ID;
+			$asked = (string) $row->asked;
+
+			if ( self::META_VARIATION === $row->meta_key ) {
+				// The lowest product ID wins, as the one-at-a-time lookup does.
+				if ( isset( $epim_set[ $asked ] ) && ! isset( self::$index['epim'][ $asked ] ) ) {
+					self::$index['epim'][ $asked ] = $id;
+				}
+
+				continue;
+			}
+
+			if ( ! isset( $sku_set[ $asked ] ) ) {
+				continue;
+			}
+
+			// A product in the bin is found by its SKU only when none on the site has it.
+			$bucket = 'trash' === $row->post_status ? 'bin' : 'sku';
+
+			if ( ! isset( self::$index[ $bucket ][ $asked ] ) ) {
+				self::$index[ $bucket ][ $asked ] = $id;
+			}
+		}
+
+		$ids = array_unique( array_merge( array_values( self::$index['epim'] ), array_values( self::$index['sku'] ), array_values( self::$index['bin'] ) ) );
+
+		if ( $ids && function_exists( '_prime_post_caches' ) ) {
+			_prime_post_caches( $ids, true, true );
+		}
+	}
+
+	/**
+	 * Drop the page's lookup, so the next find asks the database again.
+	 *
+	 * @return void
+	 */
+	public static function forget_prefetch() {
+		self::$index = null;
+		self::$page  = array();
+		self::$added = array();
+	}
+
+	/**
+	 * Look the page up again, after a save changed which products hold which
+	 * SKUs. The database decides what counts as the same SKU, so it is asked.
+	 *
+	 * @return void
+	 */
+	private static function refresh_prefetch() {
+		if ( null !== self::$index ) {
+			self::prefetch( self::$page );
+		}
+	}
+
+	/**
 	 * Apply one mapped product.
 	 *
 	 * @param array $product      From EPI_Pull_Mapper::map().
@@ -66,6 +222,7 @@ final class EPI_Pull_Writer {
 		if ( $id && $product['hidden'] && in_array( $before['status'], array( 'draft', 'trash' ), true ) ) {
 			if ( ! $dry_run ) {
 				self::stamp( $id, $product );
+				self::remember_epim( $id, $product );
 			}
 
 			return self::result( 'unchanged', $id, array(), '' );
@@ -82,6 +239,7 @@ final class EPI_Pull_Writer {
 		if ( $id && empty( $changes ) ) {
 			if ( ! $dry_run ) {
 				self::stamp( $id, $product );
+				self::remember_epim( $id, $product );
 				self::mark_pictures( $id, $wanted );
 			}
 
@@ -102,6 +260,18 @@ final class EPI_Pull_Writer {
 		}
 
 		self::mark_pictures( (int) $saved, $wanted );
+
+		if ( ! $id ) {
+			// A new product costs no lookup of its own: it is noted, and the page
+			// is looked up again only if a later record could be its SKU in other letters.
+			self::remember_new( (int) $saved, $product );
+		} elseif ( isset( $wanted['sku'] ) && ( $before['sku'] !== $wanted['sku'] || 'trash' === $before['status'] ) ) {
+			// A changed SKU, or a product brought out of the bin, changes what other
+			// records on the page match, so the page is looked up again.
+			self::refresh_prefetch();
+		} else {
+			self::remember_epim( (int) $saved, $product );
+		}
 
 		return self::result( $action, (int) $saved, $changes, '' );
 	}
@@ -590,6 +760,10 @@ final class EPI_Pull_Writer {
 	 * @return int Product ID or 0.
 	 */
 	private static function find( array $product ) {
+		if ( null !== self::$index ) {
+			return self::find_in_prefetch( $product );
+		}
+
 		if ( $product['epim_id'] ) {
 			$ids = self::find_by_meta( self::META_VARIATION, $product['epim_id'], 1 );
 
@@ -613,6 +787,110 @@ final class EPI_Pull_Writer {
 		$ids = self::find_by_meta( '_sku', $product['sku'], 1 );
 
 		return $ids ? (int) $ids[0] : 0;
+	}
+
+	/**
+	 * Find the product for a record in the page's lookup, with the same
+	 * order as find(): ePim ID first, then SKU.
+	 *
+	 * @param array $product Mapped product.
+	 * @return int Product ID or 0.
+	 */
+	private static function find_in_prefetch( array $product ) {
+		$epim = (string) $product['epim_id'];
+
+		if ( $product['epim_id'] && isset( self::$index['epim'][ $epim ] ) ) {
+			return self::$index['epim'][ $epim ];
+		}
+
+		$sku = (string) $product['sku'];
+
+		if ( '' === $sku ) {
+			return 0;
+		}
+
+		$found = self::find_sku_in_prefetch( $sku );
+
+		// Nothing, but a product made on this page folds to the same letters:
+		// the database may count them as one SKU, so ask it.
+		if ( ! $found && isset( self::$added[ self::fold( $sku ) ] ) ) {
+			self::refresh_prefetch();
+			$found = self::$index ? self::find_sku_in_prefetch( $sku ) : 0;
+		}
+
+		return $found;
+	}
+
+	/**
+	 * A product on the site, or failing that in the bin, with exactly this SKU
+	 * in the page's lookup.
+	 *
+	 * @param string $sku SKU.
+	 * @return int Product ID or 0.
+	 */
+	private static function find_sku_in_prefetch( $sku ) {
+		if ( isset( self::$index['sku'][ $sku ] ) ) {
+			return self::$index['sku'][ $sku ];
+		}
+
+		return isset( self::$index['bin'][ $sku ] ) ? self::$index['bin'][ $sku ] : 0;
+	}
+
+	/**
+	 * A SKU without case, accents or outer spaces, to tell whether two SKUs
+	 * might be one to the database. It only decides whether to ask the database.
+	 *
+	 * @param string $sku SKU.
+	 * @return string
+	 */
+	private static function fold( $sku ) {
+		$sku = remove_accents( trim( (string) $sku ) );
+
+		return function_exists( 'mb_strtolower' ) ? mb_strtolower( $sku ) : strtolower( $sku );
+	}
+
+	/**
+	 * Note a product the pull has just made, so a later record on the page
+	 * finds it by its ePim ID and SKU.
+	 *
+	 * @param int   $id      Product ID.
+	 * @param array $product Mapped product.
+	 * @return void
+	 */
+	private static function remember_new( $id, array $product ) {
+		if ( null === self::$index || ! $id ) {
+			return;
+		}
+
+		self::remember_epim( $id, $product );
+
+		if ( '' !== $product['sku'] ) {
+			self::$index['sku'][ (string) $product['sku'] ] = (int) $id;
+			self::$added[ self::fold( $product['sku'] ) ]   = true;
+		}
+	}
+
+	/**
+	 * Note the ePim ID a product has just been stamped with, so a later record
+	 * on the same page finds it by that ID and not by its old one.
+	 *
+	 * @param int   $id      Product ID.
+	 * @param array $product Mapped product.
+	 * @return void
+	 */
+	private static function remember_epim( $id, array $product ) {
+		if ( null === self::$index || ! $id ) {
+			return;
+		}
+
+		$id = (int) $id;
+
+		// Stamping always writes the ePim ID, replacing whatever was there.
+		self::$index['epim'] = array_diff( self::$index['epim'], array( $id ) );
+
+		if ( $product['epim_id'] ) {
+			self::$index['epim'][ (string) $product['epim_id'] ] = $id;
+		}
 	}
 
 	/**
