@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.25.0]
+
+### Changed
+- An ePim pull no longer keeps the server busy while it runs. Batches work for
+  about 5 seconds (was 20), then the next batch waits 10 seconds before it is
+  due, and pages from ePim hold 25 records (was 50). The pause, the batch
+  length and the page size can still be changed with the epi_pull_batch_pause,
+  epi_pull_batch_seconds and epi_pull_page_size filters.
+- Each page's products are found with one database query (by ePim id and SKU)
+  and their data is loaded together, instead of two lookups for every product.
+  Two records for the same new product on one page still make one product.
+- After the first batch, a pull no longer starts the next batch by sending a
+  request to wp-cron.php at once. The next batch is due after the pause and is
+  run by the next cron run: the server's own timer on a site set up for it.
+  Pressing "pull now" still starts the first batch straight away.
+
+### Added
+- A Site Health check, "Scheduled jobs run from the server's own timer". It
+  recommends setting DISABLE_WP_CRON in wp-config.php and calling wp-cron.php
+  from the server's timer every minute when scheduled jobs are still started by
+  visitors. Without that timer a pull on a quiet site waits for the next visit.
+
 ## [1.24.4]
 
 ### Fixed

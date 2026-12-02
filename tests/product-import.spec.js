@@ -517,22 +517,54 @@ test('a lock left by a start that died is cleared after a minute', async ({ page
   expect((await api(page, 'POST', '/start', {})).run_id).toBeGreaterThan(0);
 });
 
-test('a batch that runs out of time queues the next batch', async ({ page }) => {
+test('a batch that runs out of time queues the next batch after a pause', async ({ page }) => {
   const started = await api(page, 'POST', '/start', {});
   const once = await api(page, 'POST', '/batch-once', { run_id: started.run_id });
   expect(once.stage).toBe('products');
   expect(once.batches).toBe(2);
   expect(once.next).toBe(true);
+  // Not due at once: the pause gives the server a rest between batches.
+  expect(once.due_in).toBeGreaterThanOrEqual(5);
+  // And nothing is started by a request to the site: the server's timer picks it up.
+  expect(once.cron_calls).toBe(0);
   const run = await api(page, 'POST', '/drain', { run_id: started.run_id });
   expect(run.status).toBe('done');
 });
 
-test('the batch loopback carries the lock wp-cron.php checks', async ({ page }) => {
-  const result = await api(page, 'POST', '/loopback');
-  expect(result.calls).toHaveLength(1);
-  const url = new URL(result.calls[0].url);
-  expect(url.pathname.endsWith('/wp-cron.php')).toBe(true);
-  expect(url.searchParams.get('doing_wp_cron')).toBe(String(result.transient));
+test('a pull works in small batches with a pause between them', async ({ page }) => {
+  const timing = await api(page, 'GET', '/timing');
+  expect(timing.batch_seconds).toBeLessThanOrEqual(8);
+  expect(timing.batch_pause).toBeGreaterThanOrEqual(5);
+  expect(timing.page_size).toBeLessThanOrEqual(25);
+  expect(timing.pause_now).toBe(timing.batch_pause);
+});
+
+test('a page of products is looked up in one query, not one each', async ({ page }) => {
+  await pull(page);
+
+  const one = await api(page, 'POST', '/lookups', { batched: true });
+  expect(one.lookups).toBe(1);
+
+  const each = await api(page, 'POST', '/lookups', { batched: false });
+  expect(each.lookups).toBeGreaterThanOrEqual(3);
+  // Looking them up in one go finds the same products.
+  expect(one.actions).toEqual(each.actions);
+});
+
+test('the same new product twice on one page is made once', async ({ page }) => {
+  await api(page, 'POST', '/reset');
+  const result = await api(page, 'POST', '/lookups', { batched: true, twice: true });
+  expect(result.actions).toEqual(['added', 'unchanged']);
+  expect(result.products).toBe(1);
+});
+
+test("Site Health asks for the server's own timer to run scheduled jobs", async ({ page }) => {
+  const without = await api(page, 'POST', '/timer-check', { timer: false });
+  expect(without.registered).toBe(true);
+  expect(without.status).toBe('recommended');
+
+  const withTimer = await api(page, 'POST', '/timer-check', { timer: true });
+  expect(withTimer.status).toBe('good');
 });
 
 test('a bad key fails the run with a plain message', async ({ page }) => {

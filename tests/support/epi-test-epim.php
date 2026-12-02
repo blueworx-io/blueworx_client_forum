@@ -636,23 +636,110 @@ add_action(
 			)
 		);
 
-		// Make the cron loopback a batch would make at shutdown, with no
-		// cron lock held, and report the lock it set and the request it sent.
+		// The defaults the pull runs with, before the harness's own filters change them.
 		register_rest_route(
 			'epi-test/v1',
-			'/pull/loopback',
+			'/pull/timing',
+			array(
+				'methods'             => 'GET',
+				'permission_callback' => $admin_only,
+				'callback'            => static function () {
+					return array(
+						'batch_seconds' => EPI_Pull_Runner::DEFAULT_BATCH_SECONDS,
+						'batch_pause'   => EPI_Pull_Runner::DEFAULT_PAUSE_SECONDS,
+						'page_size'     => EPI_Pull_Settings::DEFAULT_PAGE_SIZE,
+						'pause_now'     => EPI_Pull_Runner::batch_pause(),
+					);
+				},
+			)
+		);
+
+		// Apply the fixture records the way a page does, counting the product
+		// lookups they make. "batched" looks the page up in one go first.
+		register_rest_route(
+			'epi-test/v1',
+			'/pull/lookups',
 			array(
 				'methods'             => 'POST',
 				'permission_callback' => $admin_only,
-				'callback'            => static function () {
-					// This request may itself have spawned cron on load; only the loopback's call counts.
-					delete_option( 'epi_test_cron_calls' );
-					delete_transient( 'doing_cron' );
-					EPI_Pull_Runner::loopback();
+				'callback'            => static function ( WP_REST_Request $request ) {
+					$fixtures = epi_test_epim_fixtures( 'initial' );
+					$map      = EPI_Pull_Categories::sync( $fixtures['categories'] );
+					$records  = $fixtures['variations'];
+
+					// The same record twice on one page must still make one product.
+					if ( ! empty( $request['twice'] ) ) {
+						$records = array( $records[0], $records[0] );
+					}
+
+					$products = array_map( array( 'EPI_Pull_Mapper', 'map' ), $records );
+					$lookups  = 0;
+					$count    = static function ( $sql ) use ( &$lookups ) {
+						if ( 0 === strpos( ltrim( $sql ), 'SELECT' ) && false !== strpos( $sql, 'meta_value' ) && ( false !== strpos( $sql, "'_epim_variation_id'" ) || false !== strpos( $sql, "'_sku'" ) ) ) {
+							++$lookups;
+						}
+
+						return $sql;
+					};
+
+					add_filter( 'query', $count );
+
+					if ( ! empty( $request['batched'] ) ) {
+						EPI_Pull_Writer::prefetch( $products );
+					}
+
+					$actions = array();
+
+					foreach ( $products as $product ) {
+						$result    = EPI_Pull_Writer::apply( $product, $map, false, false );
+						$actions[] = $result['action'];
+					}
+
+					EPI_Pull_Writer::forget_prefetch();
+					remove_filter( 'query', $count );
+
+					$made = get_posts(
+						array(
+							'post_type'      => 'product',
+							'post_status'    => 'any',
+							'posts_per_page' => -1,
+							'fields'         => 'ids',
+							'meta_key'       => '_sku', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key
+							'meta_value'     => $products[0]['sku'], // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_value
+						)
+					);
 
 					return array(
-						'transient' => get_transient( 'doing_cron' ),
-						'calls'     => get_option( 'epi_test_cron_calls', array() ),
+						'lookups'  => $lookups,
+						'actions'  => $actions,
+						'products' => count( $made ),
+					);
+				},
+			)
+		);
+
+		// What Site Health says about the server's own timer, with the timer
+		// pretended on or off, and whether the check is registered at all.
+		register_rest_route(
+			'epi-test/v1',
+			'/pull/timer-check',
+			array(
+				'methods'             => 'POST',
+				'permission_callback' => $admin_only,
+				'callback'            => static function ( WP_REST_Request $request ) {
+					$pretend = static function () use ( $request ) {
+						return ! empty( $request['timer'] );
+					};
+					add_filter( 'epi_pull_server_timer', $pretend );
+					$result = EPI_Pull_Runner::timer_health();
+					remove_filter( 'epi_pull_server_timer', $pretend );
+
+					$tests = apply_filters( 'site_status_tests', array( 'direct' => array() ) );
+
+					return array(
+						'status'     => $result['status'],
+						'label'      => $result['label'],
+						'registered' => isset( $tests['direct']['epi_pull_server_timer'] ),
 					);
 				},
 			)
@@ -1013,7 +1100,8 @@ add_action(
 		);
 
 		// Run exactly one batch with no time budget, as cron would, and report
-		// which batch event got queued next.
+		// which batch event got queued next, how far off it is, and any request
+		// the batch made to start cron.
 		register_rest_route(
 			'epi-test/v1',
 			'/pull/batch-once',
@@ -1023,15 +1111,20 @@ add_action(
 				'callback'            => static function ( WP_REST_Request $request ) {
 					$run_id    = (int) $request['run_id'];
 					$no_budget = static function () { return 0; };
+					delete_option( 'epi_test_cron_calls' );
 					add_filter( 'epi_pull_batch_seconds', $no_budget );
 					EPI_Pull_Runner::batch( $run_id, 1, true );
 					remove_filter( 'epi_pull_batch_seconds', $no_budget );
-					$run = EPI_Pull_Store::get_run( $run_id );
+					$run  = EPI_Pull_Store::get_run( $run_id );
+					$args = array( $run_id, $run ? (int) $run->batches : 0 );
+					$when = wp_next_scheduled( EPI_Pull_Runner::BATCH_HOOK, $args );
 
 					return array(
-						'stage'   => $run ? $run->stage : '',
-						'batches' => $run ? (int) $run->batches : 0,
-						'next'    => (bool) wp_next_scheduled( EPI_Pull_Runner::BATCH_HOOK, array( $run_id, $run ? (int) $run->batches : 0 ) ),
+						'stage'      => $run ? $run->stage : '',
+						'batches'    => $run ? (int) $run->batches : 0,
+						'next'       => (bool) $when,
+						'due_in'     => $when ? $when - time() : null,
+						'cron_calls' => count( (array) get_option( 'epi_test_cron_calls', array() ) ),
 					);
 				},
 			)

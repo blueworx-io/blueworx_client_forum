@@ -4,7 +4,7 @@ Tags: woocommerce, elementor, product gallery, product images, site functionalit
 Requires at least: 6.0
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.24.4
+Stable tag: 1.25.0
 License: GPLv2 or later
 
 Site functionality plugin for Forum Lighting: one control centre to switch the WooCommerce gallery, metadata, pricing and more on or off.
@@ -41,6 +41,9 @@ be placed anywhere with [forum_product_gallery].
    category. Save.
 
 == Changelog ==
+
+= 1.25.0 =
+* An ePim pull is gentler on the server. It now works in shorter batches (about 5 seconds), rests 10 seconds between them, reads smaller pages from ePim (25 records), and finds each page's products in one database lookup instead of two for every product. Later batches are no longer started by a request to the site: they wait for the server's own timer. Site Health now says whether scheduled jobs run from the server's timer, and how to set it up if not.
 
 = 1.24.4 =
 * A search that finds no product code now reads the products once instead of twice. A code the shop's code list is out of date for is still found, and a code that only contains what was typed no longer wins over one that starts with it. A search inside a category is no longer emptied by a product in another category whose code starts with what was typed.

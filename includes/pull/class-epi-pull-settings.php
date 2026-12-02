@@ -26,6 +26,12 @@ final class EPI_Pull_Settings {
 	const DEFAULT_BASE = 'https://epim.azure-api.net/forum-website-categorised-channel/api/';
 
 	/**
+	 * Records asked of ePim at a time. Small pages keep each step short, so the
+	 * server has room for visitors while a pull runs.
+	 */
+	const DEFAULT_PAGE_SIZE = 25;
+
+	/**
 	 * How often the automatic pull can run.
 	 */
 	const FREQUENCIES = array( 'daily', 'weekly', 'monthly' );
@@ -148,6 +154,6 @@ final class EPI_Pull_Settings {
 		 *
 		 * @param int $size Records per page.
 		 */
-		return max( 1, (int) apply_filters( 'epi_pull_page_size', 50 ) );
+		return max( 1, (int) apply_filters( 'epi_pull_page_size', self::DEFAULT_PAGE_SIZE ) );
 	}
 }

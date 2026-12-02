@@ -44,6 +44,136 @@ final class EPI_Pull_Writer {
 	);
 
 	/**
+	 * The products of the page being applied, looked up in one go: ePim id =>
+	 * product ID, and lower-cased SKU => product ID. Null when no page has been
+	 * looked up, and each product is then found with its own queries.
+	 *
+	 * @var array|null
+	 */
+	private static $index = null;
+
+	/**
+	 * Find every product a page of records names with one query, and warm the
+	 * caches for them, so applying the page does not look each one up again.
+	 *
+	 * @param array $products Mapped products, from EPI_Pull_Mapper::map().
+	 * @return void
+	 */
+	public static function prefetch( array $products ) {
+		global $wpdb;
+
+		self::$index = array(
+			'epim' => array(),
+			'sku'  => array(),
+		);
+
+		$epim_ids = array();
+		$skus     = array();
+
+		foreach ( $products as $product ) {
+			if ( ! empty( $product['epim_id'] ) ) {
+				$epim_ids[] = (string) $product['epim_id'];
+			}
+
+			if ( '' !== $product['sku'] ) {
+				$skus[] = $product['sku'];
+			}
+		}
+
+		$epim_ids = array_values( array_unique( $epim_ids ) );
+		$skus     = array_values( array_unique( $skus ) );
+
+		if ( ! $epim_ids && ! $skus ) {
+			return;
+		}
+
+		$statuses = array( 'publish', 'draft', 'pending', 'private', 'future', 'trash' );
+		$where    = array();
+		$args     = array( 'product' );
+
+		$args = array_merge( $args, $statuses );
+
+		if ( $epim_ids ) {
+			$where[] = 'pm.meta_key = %s AND pm.meta_value IN (' . implode( ',', array_fill( 0, count( $epim_ids ), '%s' ) ) . ')';
+			$args    = array_merge( $args, array( self::META_VARIATION ), $epim_ids );
+		}
+
+		if ( $skus ) {
+			$where[] = 'pm.meta_key = %s AND pm.meta_value IN (' . implode( ',', array_fill( 0, count( $skus ), '%s' ) ) . ')';
+			$args    = array_merge( $args, array( '_sku' ), $skus );
+		}
+
+		// phpcs:disable WordPress.DB.PreparedSQL.InterpolatedNotPrepared, WordPress.DB.PreparedSQLPlaceholders.UnfinishedPrepare, WordPress.DB.DirectDatabaseQuery.DirectQuery, WordPress.DB.DirectDatabaseQuery.NoCaching -- Placeholders are built from counted lists above; one query for the whole page is the point.
+		$rows = $wpdb->get_results(
+			$wpdb->prepare(
+				"SELECT p.ID, p.post_status, pm.meta_key, pm.meta_value
+				FROM {$wpdb->postmeta} pm
+				INNER JOIN {$wpdb->posts} p ON p.ID = pm.post_id
+				WHERE p.post_type = %s
+				AND p.post_status IN (" . implode( ',', array_fill( 0, count( $statuses ), '%s' ) ) . ')
+				AND ( ' . implode( ' OR ', $where ) . ' )
+				ORDER BY p.ID ASC',
+				$args
+			)
+		);
+		// phpcs:enable
+
+		$live = array();
+		$any  = array();
+
+		foreach ( (array) $rows as $row ) {
+			$id = (int) $row->ID;
+
+			if ( self::META_VARIATION === $row->meta_key ) {
+				// The lowest product ID wins, as the one-at-a-time lookup does.
+				if ( ! isset( self::$index['epim'][ $row->meta_value ] ) ) {
+					self::$index['epim'][ $row->meta_value ] = $id;
+				}
+
+				continue;
+			}
+
+			$key = self::sku_key( $row->meta_value );
+
+			if ( ! isset( $any[ $key ] ) ) {
+				$any[ $key ] = $id;
+			}
+
+			if ( 'trash' !== $row->post_status && ! isset( $live[ $key ] ) ) {
+				$live[ $key ] = $id;
+			}
+		}
+
+		// A product in the bin is found by its SKU only when no other has it.
+		self::$index['sku'] = $live + $any;
+
+		$ids = array_unique( array_merge( array_values( self::$index['epim'] ), array_values( self::$index['sku'] ) ) );
+
+		if ( $ids && function_exists( '_prime_post_caches' ) ) {
+			_prime_post_caches( $ids, true, true );
+		}
+	}
+
+	/**
+	 * Drop the page's lookup, so the next find asks the database again.
+	 *
+	 * @return void
+	 */
+	public static function forget_prefetch() {
+		self::$index = null;
+	}
+
+	/**
+	 * A SKU as the lookup keys it: the database matches without regard to case.
+	 *
+	 * @param string $sku SKU.
+	 * @return string
+	 */
+	private static function sku_key( $sku ) {
+		return function_exists( 'mb_strtolower' ) ? mb_strtolower( trim( (string) $sku ) ) : strtolower( trim( (string) $sku ) );
+	}
+
+	/**
 	 * Apply one mapped product.
 	 *
 	 * @param array $product      From EPI_Pull_Mapper::map().
@@ -102,6 +232,7 @@ final class EPI_Pull_Writer {
 		}
 
 		self::mark_pictures( (int) $saved, $wanted );
+		self::remember( (int) $saved, $product );
 
 		return self::result( $action, (int) $saved, $changes, '' );
 	}
@@ -590,6 +721,10 @@ final class EPI_Pull_Writer {
 	 * @return int Product ID or 0.
 	 */
 	private static function find( array $product ) {
+		if ( null !== self::$index ) {
+			return self::find_in_prefetch( $product );
+		}
+
 		if ( $product['epim_id'] ) {
 			$ids = self::find_by_meta( self::META_VARIATION, $product['epim_id'], 1 );
 
@@ -613,6 +748,47 @@ final class EPI_Pull_Writer {
 		$ids = self::find_by_meta( '_sku', $product['sku'], 1 );
 
 		return $ids ? (int) $ids[0] : 0;
+	}
+
+	/**
+	 * Find the product for a record in the page's lookup, with the same
+	 * order as find(): ePim ID first, then SKU.
+	 *
+	 * @param array $product Mapped product.
+	 * @return int Product ID or 0.
+	 */
+	private static function find_in_prefetch( array $product ) {
+		$epim = (string) $product['epim_id'];
+
+		if ( $product['epim_id'] && isset( self::$index['epim'][ $epim ] ) ) {
+			return self::$index['epim'][ $epim ];
+		}
+
+		$key = self::sku_key( $product['sku'] );
+
+		return '' !== $key && isset( self::$index['sku'][ $key ] ) ? self::$index['sku'][ $key ] : 0;
+	}
+
+	/**
+	 * Note a product made or matched while a page is being applied, so a later
+	 * record on the same page finds it instead of making a second one.
+	 *
+	 * @param int        $id      Product ID.
+	 * @param array|null $product Mapped product, or null.
+	 * @return void
+	 */
+	private static function remember( $id, $product ) {
+		if ( null === self::$index || ! $id || ! is_array( $product ) ) {
+			return;
+		}
+
+		if ( $product['epim_id'] ) {
+			self::$index['epim'][ (string) $product['epim_id'] ] = (int) $id;
+		}
+
+		if ( '' !== $product['sku'] ) {
+			self::$index['sku'][ self::sku_key( $product['sku'] ) ] = (int) $id;
+		}
 	}
 
 	/**

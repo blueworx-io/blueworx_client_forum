@@ -13,7 +13,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * A pull is a run record moved through three stages: categories, products
  * (one API page at a time), deleted entities. Each cron batch works for a
- * time budget, then schedules the next batch. One lock stops overlap.
+ * short time budget, then schedules the next batch a pause later, so the
+ * server is never kept busy for long. One lock stops overlap.
  */
 final class EPI_Pull_Runner {
 
@@ -21,6 +22,13 @@ final class EPI_Pull_Runner {
 	const BATCH_HOOK = 'epi_pull_batch';
 	const LOCK       = 'epi_pull_lock';
 	const MAP_OPTION = 'epi_pull_category_map';
+
+	/**
+	 * Seconds one batch may work before it hands over, and seconds the next
+	 * batch waits. A batch is busy about a third of the time at most.
+	 */
+	const DEFAULT_BATCH_SECONDS = 5;
+	const DEFAULT_PAUSE_SECONDS = 10;
 
 	/**
 	 * Days of records to keep.
@@ -50,6 +58,95 @@ final class EPI_Pull_Runner {
 		add_action( self::BATCH_HOOK, array( __CLASS__, 'batch' ), 10, 2 );
 		add_filter( 'cron_schedules', array( __CLASS__, 'add_monthly' ) );
 		add_action( 'init', array( __CLASS__, 'ensure_schedule' ) );
+		add_filter( 'site_status_tests', array( __CLASS__, 'add_timer_test' ) );
+	}
+
+	/**
+	 * Whether the server's own timer, not visitors, starts scheduled jobs. That
+	 * is the case when wp-config.php switches off WordPress's visitor-started
+	 * cron (DISABLE_WP_CRON) and a server timer calls wp-cron.php.
+	 *
+	 * @return bool
+	 */
+	public static function uses_server_timer() {
+		/**
+		 * Filter whether the server's own timer runs scheduled jobs.
+		 *
+		 * @param bool $on True when DISABLE_WP_CRON is set.
+		 */
+		return (bool) apply_filters( 'epi_pull_server_timer', defined( 'DISABLE_WP_CRON' ) && DISABLE_WP_CRON );
+	}
+
+	/**
+	 * Add the timer check to Site Health.
+	 *
+	 * @param array $tests Site Health tests.
+	 * @return array
+	 */
+	public static function add_timer_test( $tests ) {
+		$tests['direct']['epi_pull_server_timer'] = array(
+			'label' => __( 'Scheduled jobs run from the server’s own timer', 'blueworx_client_forum' ),
+			'test'  => array( __CLASS__, 'timer_health' ),
+		);
+
+		return $tests;
+	}
+
+	/**
+	 * The Site Health result for the server timer.
+	 *
+	 * @return array
+	 */
+	public static function timer_health() {
+		$result = array(
+			'label'       => __( 'Scheduled jobs run from the server’s own timer', 'blueworx_client_forum' ),
+			'status'      => 'good',
+			'badge'       => array(
+				'label' => __( 'Performance', 'blueworx_client_forum' ),
+				'color' => 'blue',
+			),
+			'description' => '<p>' . esc_html__( 'The ePim pull runs in short batches from the server’s timer, so visitors never start it.', 'blueworx_client_forum' ) . '</p>',
+			'actions'     => '',
+			'test'        => 'epi_pull_server_timer',
+		);
+
+		if ( self::uses_server_timer() ) {
+			return $result;
+		}
+
+		$result['status']      = 'recommended';
+		$result['label']       = __( 'Scheduled jobs are started by visitors', 'blueworx_client_forum' );
+		$result['description'] = '<p>' . esc_html__( 'WordPress starts scheduled jobs, including the ePim pull, when a visitor loads a page. A pull is many short batches, so each one slows a visitor’s page and the pull can stall on a quiet site. Ask the host to call wp-cron.php from the server’s own timer every minute, then add the line define( "DISABLE_WP_CRON", true ); to wp-config.php.', 'blueworx_client_forum' ) . '</p>';
+
+		return $result;
+	}
+
+	/**
+	 * Seconds one batch may work.
+	 *
+	 * @return int
+	 */
+	public static function batch_seconds() {
+		/**
+		 * Filter how long one batch may run, in seconds.
+		 *
+		 * @param int $seconds Budget.
+		 */
+		return max( 0, (int) apply_filters( 'epi_pull_batch_seconds', self::DEFAULT_BATCH_SECONDS ) );
+	}
+
+	/**
+	 * Seconds to wait between one batch and the next.
+	 *
+	 * @return int
+	 */
+	public static function batch_pause() {
+		/**
+		 * Filter the rest between batches, in seconds.
+		 *
+		 * @param int $seconds Pause.
+		 */
+		return max( 0, (int) apply_filters( 'epi_pull_batch_pause', self::DEFAULT_PAUSE_SECONDS ) );
 	}
 
 	/**
@@ -221,7 +318,13 @@ final class EPI_Pull_Runner {
 		}
 
 		self::lock( $run_id );
-		self::schedule_batch( $run_id, 1 );
+		self::schedule_batch( $run_id, 1, 0 );
+
+		// The first batch starts at once for someone who pressed the button. A
+		// timed pull is already inside cron and leaves it to the server's timer.
+		if ( ! wp_doing_cron() ) {
+			spawn_cron();
+		}
 
 		return $run_id;
 	}
@@ -282,12 +385,7 @@ final class EPI_Pull_Runner {
 
 		add_filter( 'epi_change_source', array( __CLASS__, 'as_epim' ) );
 
-		/**
-		 * Filter how long one batch may run, in seconds.
-		 *
-		 * @param int $seconds Budget.
-		 */
-		$deadline = microtime( true ) + (int) apply_filters( 'epi_pull_batch_seconds', 20 );
+		$deadline = microtime( true ) + self::batch_seconds();
 		$outcome  = true;
 
 		try {
@@ -313,7 +411,7 @@ final class EPI_Pull_Runner {
 
 		if ( $reschedule ) {
 			$run = EPI_Pull_Store::get_run( $run_id );
-			self::schedule_batch( $run_id, (int) $run->batches + 1 );
+			self::schedule_batch( $run_id, (int) $run->batches + 1, self::batch_pause() );
 		}
 	}
 
@@ -435,7 +533,11 @@ final class EPI_Pull_Runner {
 
 				$scope = (int) $run->category_id ? EPI_Pull_Categories::scope( (int) $run->category_id ) : array();
 
+				$records = array();
+
 				foreach ( $page['results'] as $raw ) {
+					$raw = is_array( $raw ) ? $raw : array();
+
 					if ( $scope ) {
 						$record_categories = isset( $raw['ProductCategoryIds'] ) && is_array( $raw['ProductCategoryIds'] ) ? array_map( 'absint', $raw['ProductCategoryIds'] ) : array();
 
@@ -445,7 +547,19 @@ final class EPI_Pull_Runner {
 						}
 					}
 
-					self::apply( (int) $run->id, is_array( $raw ) ? $raw : array(), (bool) $run->is_test );
+					$records[] = $raw;
+				}
+
+				// Find the page's products in one go, not one lookup each.
+				$mapped = array_map( array( 'EPI_Pull_Mapper', 'map' ), $records );
+				EPI_Pull_Writer::prefetch( $mapped );
+
+				try {
+					foreach ( $records as $i => $raw ) {
+						self::apply( (int) $run->id, $raw, $mapped[ $i ], (bool) $run->is_test );
+					}
+				} finally {
+					EPI_Pull_Writer::forget_prefetch();
 				}
 
 				$next = (int) $run->cursor_start + EPI_Pull_Settings::page_size();
@@ -526,11 +640,11 @@ final class EPI_Pull_Runner {
 	 *
 	 * @param int   $run_id  Run ID.
 	 * @param array $raw     The ePim record.
+	 * @param array $product The record mapped, from EPI_Pull_Mapper::map().
 	 * @param bool  $dry_run Report what would change; write nothing.
 	 * @return void
 	 */
-	private static function apply( $run_id, array $raw, $dry_run = false ) {
-		$product = EPI_Pull_Mapper::map( $raw );
+	private static function apply( $run_id, array $raw, array $product, $dry_run = false ) {
 
 		if ( '' === $product['sku'] ) {
 			$result = array(
@@ -611,61 +725,18 @@ final class EPI_Pull_Runner {
 	}
 
 	/**
-	 * Queue the next batch. The batch number keeps each event distinct, or
-	 * WordPress would drop it as a duplicate of the one just run. Batches chain
-	 * through kick(), which starts the next cron run at once.
+	 * Queue the next batch to run after a pause. The batch number keeps each
+	 * event distinct, or WordPress would drop it as a duplicate of the one just
+	 * run. Nothing is started here: the next cron run picks the batch up once it
+	 * is due, which on a live site is the server's own timer.
 	 *
 	 * @param int $run_id   Run ID.
 	 * @param int $batch_no Batch number.
+	 * @param int $delay    Seconds from now.
 	 * @return void
 	 */
-	private static function schedule_batch( $run_id, $batch_no ) {
+	private static function schedule_batch( $run_id, $batch_no, $delay ) {
 		EPI_Pull_Store::update_run( $run_id, array( 'batches' => (int) $batch_no ) );
-		wp_schedule_single_event( time(), self::BATCH_HOOK, array( (int) $run_id, (int) $batch_no ) );
-		self::kick();
-	}
-
-	/**
-	 * Start the next cron run now. spawn_cron() refuses to from inside a cron
-	 * run, so the same non-blocking request is made directly, at shutdown,
-	 * when wp-cron.php has released its lock. Outside cron spawn_cron() is
-	 * enough.
-	 *
-	 * @return void
-	 */
-	private static function kick() {
-		if ( ! wp_doing_cron() ) {
-			spawn_cron();
-			return;
-		}
-
-		add_action( 'shutdown', array( __CLASS__, 'loopback' ), 200 );
-	}
-
-	/**
-	 * The request spawn_cron() would make, with the lock it sets: wp-cron.php
-	 * runs nothing unless the doing_cron transient matches the value it is sent.
-	 *
-	 * @return void
-	 */
-	public static function loopback() {
-		$lock = get_transient( 'doing_cron' );
-
-		// Another cron run holds the lock: it will pick up the queued batch itself.
-		if ( $lock && $lock + WP_CRON_LOCK_TIMEOUT > microtime( true ) ) {
-			return;
-		}
-
-		$doing_wp_cron = sprintf( '%.22F', microtime( true ) );
-		set_transient( 'doing_cron', $doing_wp_cron );
-
-		wp_remote_post(
-			add_query_arg( 'doing_wp_cron', $doing_wp_cron, site_url( 'wp-cron.php' ) ),
-			array(
-				'timeout'   => 0.01,
-				'blocking'  => false,
-				'sslverify' => apply_filters( 'https_local_ssl_verify', false ), // phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- Core's own filter, as spawn_cron() uses it.
-			)
-		);
+		wp_schedule_single_event( time() + (int) $delay, self::BATCH_HOOK, array( (int) $run_id, (int) $batch_no ) );
 	}
 }
