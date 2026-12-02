@@ -403,6 +403,27 @@ test('cleanup puts the out-of-stock term slug back', async ({ page }) => {
   expect((await res.json()).outofstock_slug).toBe('outofstock');
 });
 
+// A category-filtered search (?s=code&product_cat=slug) is narrowed by WordPress
+// afterwards, so a product in another category that starts with the code must not
+// push out a product inside the category that holds it.
+test('a code search inside a category is not emptied by a product in another category', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = Date.now();
+  const tag = Math.random().toString(36).slice(2, 8);
+  const code = `CTG-${stamp}`;
+  const slug = `cat-${stamp}`;
+  const outsideName = `Outside category lamp q${tag}`;
+  const insideName = `Inside category lamp q${tag}`;
+  await makeProduct(page, outsideName, `${code}-1`, '', 0, { category: `other-${stamp}` });
+  await makeProduct(page, insideName, `X-${code}`, '', 0, { category: slug });
+
+  await page.goto(`/?s=${encodeURIComponent(code)}&product_cat=${slug}`, { waitUntil: 'domcontentloaded' });
+  const body = page.locator('body');
+  await expect(body).toContainText(insideName);
+  await expect(body).not.toContainText(outsideName);
+});
+
 test('a code search does not show password-protected products to visitors', async ({ page, browser }) => {
   await loginAsAdmin(page);
 

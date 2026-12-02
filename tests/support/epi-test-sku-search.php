@@ -34,6 +34,17 @@ add_action(
 		if ( ! taxonomy_exists( 'product_visibility' ) ) {
 			register_taxonomy( 'product_visibility', 'product', array( 'public' => false ) );
 		}
+		// WooCommerce's category taxonomy, filterable on a search as ?product_cat=slug.
+		if ( ! taxonomy_exists( 'product_cat' ) ) {
+			register_taxonomy(
+				'product_cat',
+				'product',
+				array(
+					'public'    => true,
+					'query_var' => 'product_cat',
+				)
+			);
+		}
 	}
 );
 
@@ -170,6 +181,9 @@ add_action(
 						}
 						update_option( 'woocommerce_hide_out_of_stock_items', 'yes' );
 					}
+					if ( $request->get_param( 'category' ) ) {
+						wp_set_object_terms( $id, (string) $request->get_param( 'category' ), 'product_cat' );
+					}
 					if ( $request->get_param( 'hidden_from_search' ) ) {
 						// WooCommerce's "hidden from search" visibility term.
 						wp_set_object_terms( $id, 'exclude-from-search', 'product_visibility' );
@@ -179,8 +193,19 @@ add_action(
 
 					global $wpdb;
 					if ( $request->get_param( 'without_lookup_table' ) ) {
-						// A shop whose lookup table is missing: only the SKU meta exists.
-						$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}wc_product_meta_lookup" );
+						// A shop whose lookup table is missing: only the SKU meta exists. A table
+						// this fixture made is dropped; a real one is set aside under another name
+						// and put back by the cleanup, never lost.
+						$table = $wpdb->prefix . 'wc_product_meta_lookup';
+						if ( $table === $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $table ) ) ) {
+							if ( get_option( 'epi_test_lookup_table_made' ) ) {
+								$wpdb->query( "DROP TABLE IF EXISTS {$table}" );
+							} else {
+								$wpdb->query( "DROP TABLE IF EXISTS {$table}_epi_held" );
+								$wpdb->query( "RENAME TABLE {$table} TO {$table}_epi_held" );
+								update_option( 'epi_test_lookup_table_held', 1, false );
+							}
+						}
 					} elseif ( $request->get_param( 'skip_lookup_row' ) ) {
 						// A lookup table that is out of date: it exists, but this product is not in it.
 						epi_test_ensure_lookup_table();
@@ -289,6 +314,13 @@ add_action(
 					if ( get_option( 'epi_test_lookup_table_made' ) ) {
 						$wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}wc_product_meta_lookup" );
 						delete_option( 'epi_test_lookup_table_made' );
+					}
+					// A real lookup table set aside by the missing-table spec goes back.
+					if ( get_option( 'epi_test_lookup_table_held' ) ) {
+						$table = $wpdb->prefix . 'wc_product_meta_lookup';
+						$wpdb->query( "DROP TABLE IF EXISTS {$table}" );
+						$wpdb->query( "RENAME TABLE {$table}_epi_held TO {$table}" );
+						delete_option( 'epi_test_lookup_table_held' );
 					}
 
 					return array(

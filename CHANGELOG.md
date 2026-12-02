@@ -20,7 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   table that could be out of date.
 - The code search finds WooCommerce's hidden-product term ids with
   WooCommerce's own wc_get_product_visibility_term_ids() instead of by name.
-- Test cleanup puts the out-of-stock term's slug back to what it was.
+- A code search inside a category (or other filter) only counts products that
+  are in that category when deciding whether to look for partial matches, so a
+  product elsewhere that starts with the code no longer empties the results.
+- Test cleanup puts the out-of-stock term's slug back to what it was, and the
+  missing-lookup-table test sets a real table aside and restores it instead of
+  dropping it.
 
 ## [1.24.3]
 

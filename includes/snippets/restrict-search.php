@@ -63,10 +63,15 @@ add_action(
  * those) neither use up places nor switch off
  * the partial matches.
  *
+ * A category (or other taxonomy) filter on the search is applied here too, since
+ * WordPress applies it only afterwards: a product outside the chosen category
+ * must not take a place or switch off the partial matches inside it.
+ *
  * @param string $term The search term, spaces already removed.
+ * @param array  $tax  Optional. The query's taxonomy filter as SQL: 'join' and 'where', for a product aliased "prod".
  * @return int[] Product ids in id order, at most 5000.
  */
-function epi_product_ids_by_sku( $term ) {
+function epi_product_ids_by_sku( $term, $tax = array() ) {
 	global $wpdb;
 
 	$like  = $wpdb->esc_like( $term );
@@ -109,8 +114,14 @@ function epi_product_ids_by_sku( $term ) {
 		$visible .= " AND NOT EXISTS ( SELECT 1 FROM {$wpdb->term_relationships} AS tr WHERE tr.object_id = prod.ID AND tr.term_taxonomy_id IN ( " . implode( ', ', $hidden ) . ' ) )';
 	}
 
+	// The taxonomy filter's SQL holds ids and table names only; any % is doubled so
+	// prepare() leaves it alone.
+	$tax_join  = isset( $tax['join'] ) ? str_replace( '%', '%%', $tax['join'] ) : '';
+	$tax_where = isset( $tax['where'] ) ? str_replace( '%', '%%', $tax['where'] ) : '';
+
 	$parent = "INNER JOIN {$wpdb->posts} AS v ON v.ID = s.post_id
-		INNER JOIN {$wpdb->posts} AS prod ON prod.ID = IF( v.post_parent > 0, v.post_parent, v.ID ) AND {$visible}";
+		INNER JOIN {$wpdb->posts} AS prod ON prod.ID = IF( v.post_parent > 0, v.post_parent, v.ID ) AND {$visible}
+		{$tax_join}";
 
 	$lookup = "{$wpdb->prefix}wc_product_meta_lookup";
 
@@ -131,10 +142,11 @@ function epi_product_ids_by_sku( $term ) {
 			"SELECT DISTINCT prod.ID FROM {$lookup} AS l
 			INNER JOIN {$wpdb->postmeta} AS s ON s.post_id = l.product_id AND s.meta_key = '_sku'
 			{$parent}
-			WHERE ( l.sku LIKE %s OR l.sku LIKE ' %%' ) AND REPLACE( l.sku, ' ', '' ) LIKE %s
-			AND REPLACE( s.meta_value, ' ', '' ) LIKE %s
+			WHERE ( l.sku LIKE %s OR l.sku LIKE %s ) AND REPLACE( l.sku, ' ', '' ) LIKE %s
+			AND REPLACE( s.meta_value, ' ', '' ) LIKE %s {$tax_where}
 			ORDER BY prod.ID LIMIT 5000",
 			$first . '%',
+			' %',
 			$like . '%',
 			$like . '%'
 		)
@@ -153,7 +165,7 @@ function epi_product_ids_by_sku( $term ) {
 				"SELECT prod.ID AS id, MAX( REPLACE( s.meta_value, ' ', '' ) LIKE %s ) AS starts
 				FROM {$wpdb->postmeta} AS s
 				{$parent}
-				WHERE s.meta_key = '_sku' AND REPLACE( s.meta_value, ' ', '' ) LIKE %s
+				WHERE s.meta_key = '_sku' AND REPLACE( s.meta_value, ' ', '' ) LIKE %s {$tax_where}
 				GROUP BY prod.ID ORDER BY starts DESC, prod.ID LIMIT 5000",
 				$like . '%',
 				'%' . $like . '%'
@@ -205,7 +217,14 @@ function epi_search_by_sku( $search, $query ) {
 	// Find the products first, on their own, so the text search below only has
 	// to carry a short list of ids. Checking every SKU inside it made each search
 	// read every product.
-	$ids = epi_product_ids_by_sku( $term );
+	// WordPress applies a category filter after this, so hand it over now.
+	$tax = array();
+	if ( isset( $query->tax_query ) && $query->tax_query instanceof WP_Tax_Query && ! empty( $query->tax_query->queries ) ) {
+		$tax_query = new WP_Tax_Query( $query->tax_query->queries );
+		$tax       = $tax_query->get_sql( 'prod', 'ID' );
+	}
+
+	$ids = epi_product_ids_by_sku( $term, $tax );
 	if ( ! $ids ) {
 		return $search;
 	}

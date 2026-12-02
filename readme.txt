@@ -43,7 +43,7 @@ be placed anywhere with [forum_product_gallery].
 == Changelog ==
 
 = 1.24.4 =
-* A search that finds no product code now reads the products once instead of twice. A code the shop's code list is out of date for is still found, and a code that only contains what was typed no longer wins over one that starts with it.
+* A search that finds no product code now reads the products once instead of twice. A code the shop's code list is out of date for is still found, and a code that only contains what was typed no longer wins over one that starts with it. A search inside a category is no longer emptied by a product in another category whose code starts with what was typed.
 
 = 1.24.3 =
 * Searching for a product code is fast again. It used to read every product on each search (minutes on the live shop, with the server working flat out); it now looks the code up in the shop's indexed code list first, checks it against the product's current code, and falls back to the products' own codes if that list is out of date. Codes that start with what was typed come first, then codes that contain it.
