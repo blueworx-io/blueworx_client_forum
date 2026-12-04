@@ -147,6 +147,31 @@ test('a code search finds the start of a code first, then the middle, then one w
   await expect(body).toContainText(spacedName);
 });
 
+// Cloudways' slow-pages report (1-2 Dec) showed "Cul-45729" and "ZN-29179-BLK"
+// taking 320 s and up to 60 s. Those are letters-digits-dashes codes, typed in
+// a different case from the stored code. They must take the same indexed path
+// as any other code, and find their product.
+test('a mixed-case letters-digits-dashes code search uses the indexed lookup and finds the product', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = String(Date.now()).slice(-8);
+  const tag = Math.random().toString(36).slice(2, 8);
+  const plainName = `Culinary pendant q${tag}`;
+  const fullName = `Zinc wall light q${tag}`;
+  const plainId = await makeProduct(page, plainName, `CUL-${stamp}`);
+  const fullId = await makeProduct(page, fullName, `ZN-${stamp}-BLK`);
+
+  let { sql, body } = await searchSql(page, `Cul-${stamp}`);
+  await expect(body).toContainText(plainName);
+  expect(sql).toMatch(new RegExp(`ID IN \\(\\s*${plainId}\\s*\\)`));
+  expect(sql).not.toMatch(/REPLACE\s*\(|_sku/i);
+
+  ({ sql, body } = await searchSql(page, `zn-${stamp}-blk`));
+  await expect(body).toContainText(fullName);
+  expect(sql).toMatch(new RegExp(`ID IN \\(\\s*${fullId}\\s*\\)`));
+  expect(sql).not.toMatch(/REPLACE\s*\(|_sku/i);
+});
+
 test('a variation SKU finds its parent product', async ({ page }) => {
   await loginAsAdmin(page);
 
