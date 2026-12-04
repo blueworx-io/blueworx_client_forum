@@ -95,7 +95,11 @@ test('site search finds a product by its SKU, ignoring stray spaces', async ({ p
 // check the query WordPress ran.
 async function searchSql(page, term) {
   const res = await page.goto(`/?s=${encodeURIComponent(term)}`, { waitUntil: 'domcontentloaded' });
-  return { sql: res.headers()['x-epi-test-search-sql'] || '', body: page.locator('body') };
+  return {
+    sql: res.headers()['x-epi-test-search-sql'] || '',
+    scans: Number(res.headers()['x-epi-test-sku-scans']),
+    body: page.locator('body'),
+  };
 }
 
 test('a code search does not scan every product SKU', async ({ page }) => {
@@ -161,13 +165,15 @@ test('a mixed-case letters-digits-dashes code search uses the indexed lookup and
   const plainId = await makeProduct(page, plainName, `CUL-${stamp}`);
   const fullId = await makeProduct(page, fullName, `ZN-${stamp}-BLK`);
 
-  let { sql, body } = await searchSql(page, `Cul-${stamp}`);
+  let { sql, scans, body } = await searchSql(page, `Cul-${stamp}`);
   await expect(body).toContainText(plainName);
+  expect(scans).toBe(0); // the indexed lookup answered; the products' own SKUs were not scanned
   expect(sql).toMatch(new RegExp(`ID IN \\(\\s*${plainId}\\s*\\)`));
   expect(sql).not.toMatch(/REPLACE\s*\(|_sku/i);
 
-  ({ sql, body } = await searchSql(page, `zn-${stamp}-blk`));
+  ({ sql, scans, body } = await searchSql(page, `zn-${stamp}-blk`));
   await expect(body).toContainText(fullName);
+  expect(scans).toBe(0);
   expect(sql).toMatch(new RegExp(`ID IN \\(\\s*${fullId}\\s*\\)`));
   expect(sql).not.toMatch(/REPLACE\s*\(|_sku/i);
 });
