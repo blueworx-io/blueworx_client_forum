@@ -117,7 +117,18 @@ add_filter(
 		// which its sku index can serve. One that only matches through REPLACE() or a
 		// leading wildcard reads every row. Count both kinds so a spec can check.
 		if ( false !== strpos( $plain, 'wc_product_meta_lookup' ) && 0 === stripos( ltrim( $plain ), 'SELECT' ) ) {
-			$key             = preg_match( "/\\bl\\.sku LIKE '[^%']/", $plain ) ? 'epi_test_lookup_indexed' : 'epi_test_lookup_unindexed';
+			// Every alternative of the first filter must be such a start-of-code match: one
+			// that can match without a prefix would let the whole table be read.
+			$indexed = false;
+			if ( preg_match( '/WHERE\s*\(([^()]*)\)\s*AND/', $plain, $filter ) ) {
+				$indexed = true;
+				foreach ( preg_split( '/\s+OR\s+/', trim( $filter[1] ) ) as $part ) {
+					if ( ! preg_match( "/^l\\.sku LIKE '[^%']/", trim( $part ) ) ) {
+						$indexed = false;
+					}
+				}
+			}
+			$key             = $indexed ? 'epi_test_lookup_indexed' : 'epi_test_lookup_unindexed';
 			$GLOBALS[ $key ] = ( $GLOBALS[ $key ] ?? 0 ) + 1;
 		}
 		return $sql;
