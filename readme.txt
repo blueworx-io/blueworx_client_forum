@@ -44,6 +44,8 @@ be placed anywhere with [forum_product_gallery].
 
 = 1.26.0 =
 * Small speed fixes. The two debug features (Log user role, Log product pricing) are now off unless someone switches them on, and are switched off on sites that had them on. The ePim image-worker script is answered before the rest of WordPress starts. Each product's fitting-instructions sheet is looked up once a day instead of on every page view. The feature switches are read in one go and kept in the settings WordPress loads for every page. Trade and admin prices are looked up from one short list of roles.
+= 1.25.1 =
+* No change for visitors. Added a check that a search for a code like "Cul-45729" or "ZN-29179-BLK", typed in any case, uses the quick code lookup. The slow times in the 1-2 December server report (320 and 60 seconds) match the old search that 1.24.3 and 1.24.4 replaced.
 
 = 1.25.0 =
 * An ePim pull is gentler on the server. It now works in shorter batches (about 5 seconds), rests 10 seconds between them, reads smaller pages from ePim (25 records), and finds each page's products in one database lookup instead of two for every product. Later batches are no longer started by a request to the site: they wait for the server's own timer. Site Health now says whether scheduled jobs run from the server's timer, and how to set it up if not. A pull waiting for its next batch is no longer failed as timed out.
