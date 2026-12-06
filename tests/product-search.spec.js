@@ -95,7 +95,13 @@ test('site search finds a product by its SKU, ignoring stray spaces', async ({ p
 // check the query WordPress ran.
 async function searchSql(page, term) {
   const res = await page.goto(`/?s=${encodeURIComponent(term)}`, { waitUntil: 'domcontentloaded' });
-  return { sql: res.headers()['x-epi-test-search-sql'] || '', body: page.locator('body') };
+  return {
+    sql: res.headers()['x-epi-test-search-sql'] || '',
+    scans: Number(res.headers()['x-epi-test-sku-scans']),
+    lookupIndexed: Number(res.headers()['x-epi-test-lookup-indexed']),
+    lookupUnindexed: Number(res.headers()['x-epi-test-lookup-unindexed']),
+    body: page.locator('body'),
+  };
 }
 
 test('a code search does not scan every product SKU', async ({ page }) => {
@@ -145,6 +151,38 @@ test('a code search finds the start of a code first, then the middle, then one w
   // The typed code has no space, the stored one does.
   ({ body } = await searchSql(page, `SP-${stamp}-CCC`));
   await expect(body).toContainText(spacedName);
+});
+
+// Cloudways' slow-pages report (1-2 Dec) showed "Cul-45729" and "ZN-29179-BLK"
+// taking 320 s and up to 60 s. Those are letters-digits-dashes codes, typed in
+// a different case from the stored code. They must take the same indexed path
+// as any other code, and find their product.
+test('a mixed-case letters-digits-dashes code search uses the indexed lookup and finds the product', async ({ page }) => {
+  await loginAsAdmin(page);
+
+  const stamp = String(Date.now()).slice(-8);
+  const tag = Math.random().toString(36).slice(2, 8);
+  const plainName = `Culinary pendant q${tag}`;
+  const fullName = `Zinc wall light q${tag}`;
+  const plainId = await makeProduct(page, plainName, `CUL-${stamp}`);
+  const fullId = await makeProduct(page, fullName, `ZN-${stamp}-BLK`);
+
+  let { sql, scans, lookupIndexed, lookupUnindexed, body } = await searchSql(page, `Cul-${stamp}`);
+  await expect(body).toContainText(plainName);
+  expect(scans).toBe(0); // the indexed lookup answered; the products' own SKUs were not scanned
+  // The lookup was read, and only by the start of the code, which its sku index can serve.
+  expect(lookupIndexed).toBeGreaterThan(0);
+  expect(lookupUnindexed).toBe(0);
+  expect(sql).toMatch(new RegExp(`ID IN \\(\\s*${plainId}\\s*\\)`));
+  expect(sql).not.toMatch(/REPLACE\s*\(|_sku/i);
+
+  ({ sql, scans, lookupIndexed, lookupUnindexed, body } = await searchSql(page, `zn-${stamp}-blk`));
+  await expect(body).toContainText(fullName);
+  expect(scans).toBe(0);
+  expect(lookupIndexed).toBeGreaterThan(0);
+  expect(lookupUnindexed).toBe(0);
+  expect(sql).toMatch(new RegExp(`ID IN \\(\\s*${fullId}\\s*\\)`));
+  expect(sql).not.toMatch(/REPLACE\s*\(|_sku/i);
 });
 
 test('a variation SKU finds its parent product', async ({ page }) => {

@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.25.1]
+
+### Added
+- A test that a search for a code made of letters, numbers and dashes, such as
+  "Cul-45729" or "ZN-29179-BLK" typed in any case, finds its product through the
+  indexed lookup (filtering on the start of the code, which the SKU index can
+  serve) and does not read every product's code. No change to the
+  search itself: the 320 s and 60 s searches in the 1-2 December server report
+  match the slow search that 1.24.3 and 1.24.4 replaced.
+
 ## [1.25.0]
 
 ### Changed
