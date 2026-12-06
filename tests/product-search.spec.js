@@ -98,6 +98,8 @@ async function searchSql(page, term) {
   return {
     sql: res.headers()['x-epi-test-search-sql'] || '',
     scans: Number(res.headers()['x-epi-test-sku-scans']),
+    lookupIndexed: Number(res.headers()['x-epi-test-lookup-indexed']),
+    lookupUnindexed: Number(res.headers()['x-epi-test-lookup-unindexed']),
     body: page.locator('body'),
   };
 }
@@ -165,15 +167,20 @@ test('a mixed-case letters-digits-dashes code search uses the indexed lookup and
   const plainId = await makeProduct(page, plainName, `CUL-${stamp}`);
   const fullId = await makeProduct(page, fullName, `ZN-${stamp}-BLK`);
 
-  let { sql, scans, body } = await searchSql(page, `Cul-${stamp}`);
+  let { sql, scans, lookupIndexed, lookupUnindexed, body } = await searchSql(page, `Cul-${stamp}`);
   await expect(body).toContainText(plainName);
   expect(scans).toBe(0); // the indexed lookup answered; the products' own SKUs were not scanned
+  // The lookup was read, and only by the start of the code, which its sku index can serve.
+  expect(lookupIndexed).toBeGreaterThan(0);
+  expect(lookupUnindexed).toBe(0);
   expect(sql).toMatch(new RegExp(`ID IN \\(\\s*${plainId}\\s*\\)`));
   expect(sql).not.toMatch(/REPLACE\s*\(|_sku/i);
 
-  ({ sql, scans, body } = await searchSql(page, `zn-${stamp}-blk`));
+  ({ sql, scans, lookupIndexed, lookupUnindexed, body } = await searchSql(page, `zn-${stamp}-blk`));
   await expect(body).toContainText(fullName);
   expect(scans).toBe(0);
+  expect(lookupIndexed).toBeGreaterThan(0);
+  expect(lookupUnindexed).toBe(0);
   expect(sql).toMatch(new RegExp(`ID IN \\(\\s*${fullId}\\s*\\)`));
   expect(sql).not.toMatch(/REPLACE\s*\(|_sku/i);
 });

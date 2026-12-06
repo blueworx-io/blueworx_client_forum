@@ -113,6 +113,13 @@ add_filter(
 		if ( preg_match( "/LIKE '%[^']/", $plain ) && ( false !== strpos( $plain, '_sku' ) || false !== strpos( $plain, 'wc_product_meta_lookup' ) ) ) {
 			$epi_test_sku_scans = ( $epi_test_sku_scans ?? 0 ) + 1;
 		}
+		// A read of the lookup table must filter on the start of the code ("l.sku LIKE 'c%'"),
+		// which its sku index can serve. One that only matches through REPLACE() or a
+		// leading wildcard reads every row. Count both kinds so a spec can check.
+		if ( false !== strpos( $plain, 'wc_product_meta_lookup' ) && 0 === stripos( ltrim( $plain ), 'SELECT' ) ) {
+			$key             = preg_match( "/\\bl\\.sku LIKE '[^%']/", $plain ) ? 'epi_test_lookup_indexed' : 'epi_test_lookup_unindexed';
+			$GLOBALS[ $key ] = ( $GLOBALS[ $key ] ?? 0 ) + 1;
+		}
 		return $sql;
 	}
 );
@@ -125,6 +132,8 @@ add_filter(
 		if ( $query->is_main_query() && $query->is_search() && ! headers_sent() ) {
 			header( 'X-Epi-Test-Search-Sql: ' . preg_replace( '/\s+/', ' ', $request ) );
 			header( 'X-Epi-Test-Sku-Scans: ' . (int) ( $GLOBALS['epi_test_sku_scans'] ?? 0 ) );
+			header( 'X-Epi-Test-Lookup-Indexed: ' . (int) ( $GLOBALS['epi_test_lookup_indexed'] ?? 0 ) );
+			header( 'X-Epi-Test-Lookup-Unindexed: ' . (int) ( $GLOBALS['epi_test_lookup_unindexed'] ?? 0 ) );
 			header( 'X-Epi-Test-Visibility-Calls: ' . (int) ( $GLOBALS['epi_test_visibility_calls'] ?? 0 ) );
 		}
 		return $request;
