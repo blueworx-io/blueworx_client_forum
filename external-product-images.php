@@ -3,7 +3,7 @@
  * Plugin Name:       BlueWorx Lab | Forum Lighting
  * Plugin URI:        https://blueworx.io/
  * Description:        Site functionality plugin for Forum Lighting. A control centre under Settings > BlueWorx Lab switches features on or off, including the WooCommerce product gallery, metadata tools, pricing rules and more.
- * Version:           1.25.1
+ * Version:           1.26.0
  * Author:            BlueWorx
  * Author URI:        https://blueworx.io/
  * Text Domain:       blueworx_client_forum
@@ -22,7 +22,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 /**
  * Core plugin constants.
  */
-define( 'EPI_VERSION', '1.25.1' );
+define( 'EPI_VERSION', '1.26.0' );
 define( 'EPI_PLUGIN_FILE', __FILE__ );
 define( 'EPI_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'EPI_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
@@ -38,6 +38,14 @@ if ( ! defined( 'EPI_EPIM_IMAGE_BASE' ) ) {
 if ( ! defined( 'EPI_EPIM_LARGE_PX' ) ) {
 	define( 'EPI_EPIM_LARGE_PX', 1200 );
 }
+
+/*
+ * Answer a request for the ePim image worker script now, before the other
+ * plugins' hooks, the theme and WordPress's own start-up have run. Browsers
+ * ask for it on every visit once their copy is a day old.
+ */
+require_once EPI_PLUGIN_DIR . 'includes/class-epi-image-cache.php';
+EPI_Image_Cache::serve_if_asked();
 
 /*
  * The shared admin design system, then the page editor library that enqueues
@@ -172,8 +180,8 @@ final class EPI_Plugin {
 		EPI_Lab_Page::init();
 
 		// The ePim image worker is served even with its feature off, so that
-		// switching it off can remove it from visitors' browsers.
-		require_once EPI_PLUGIN_DIR . 'includes/class-epi-image-cache.php';
+		// switching it off can remove it from visitors' browsers. (Normally it
+		// has already been answered, see EPI_Image_Cache::serve_if_asked().)
 		EPI_Image_Cache::register_worker_endpoint();
 
 		// Always on, whatever features are switched off: a product the ePim

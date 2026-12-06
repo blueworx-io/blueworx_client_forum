@@ -64,6 +64,25 @@ final class EPI_Image_Cache {
 	}
 
 	/**
+	 * Answer a request for the worker script straight away.
+	 *
+	 * Called as this plugin loads, so a request for the script (an admin-ajax
+	 * request with this plugin's action) is answered before the plugins loaded
+	 * after this one, the theme and WordPress's init have run. A page request
+	 * does nothing here.
+	 *
+	 * @return void
+	 */
+	public static function serve_if_asked() {
+		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public script, no state changed.
+		if ( ! defined( 'DOING_AJAX' ) || ! DOING_AJAX || ! isset( $_GET['action'] ) || self::ACTION !== $_GET['action'] ) {
+			return;
+		}
+
+		self::serve_worker();
+	}
+
+	/**
 	 * Hook the page side. Only runs while the feature is on.
 	 *
 	 * @return void
@@ -140,11 +159,15 @@ final class EPI_Image_Cache {
 	 * @return void
 	 */
 	public static function serve_worker() {
+		require_once EPI_PLUGIN_DIR . 'includes/class-epi-feature-registry.php';
+
 		header( 'Content-Type: application/javascript; charset=utf-8' );
 		// Browsers may keep the script for a day (the most they allow for a worker), so returning
 		// visitors do not start WordPress on every page just to check it. The off switch takes
 		// up to a day to reach them.
 		header( 'Cache-Control: max-age=86400' );
+		// Kept as WordPress's own start-up sends it, so a worker answered early behaves the same.
+		header( 'Expires: Wed, 11 Jan 1984 05:00:00 GMT' );
 		// Lets a script under /wp-admin/ look after the whole site.
 		header( 'Service-Worker-Allowed: /' );
 

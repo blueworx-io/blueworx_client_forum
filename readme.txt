@@ -4,7 +4,7 @@ Tags: woocommerce, elementor, product gallery, product images, site functionalit
 Requires at least: 6.0
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.25.1
+Stable tag: 1.26.0
 License: GPLv2 or later
 
 Site functionality plugin for Forum Lighting: one control centre to switch the WooCommerce gallery, metadata, pricing and more on or off.
@@ -42,6 +42,8 @@ be placed anywhere with [forum_product_gallery].
 
 == Changelog ==
 
+= 1.26.0 =
+* Small speed fixes. The two debug features (Log user role, Log product pricing) are now off unless someone switches them on, and are switched off on sites that had them on. The ePim image-worker script is answered before the rest of WordPress starts. Each product's fitting-instructions sheet is looked up once a day instead of on every page view. The feature switches are read in one go and kept in the settings WordPress loads for every page. Trade and admin prices are looked up from one short list of roles.
 = 1.25.1 =
 * No change for visitors. Added a check that a search for a code like "Cul-45729" or "ZN-29179-BLK", typed in any case, uses the quick code lookup. The slow times in the 1-2 December server report (320 and 60 seconds) match the old search that 1.24.3 and 1.24.4 replaced.
 

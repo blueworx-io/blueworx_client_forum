@@ -28,6 +28,26 @@ final class EPI_Feature_Registry {
 	const OPTION = 'epi_feature_flags';
 
 	/**
+	 * Key inside the flags that records the one-time switch-off of the debug
+	 * features on sites an older release had left them on. Not a feature id.
+	 */
+	const MIGRATED_KEY = '_debug_off_1';
+
+	/**
+	 * Features that start switched off until somebody switches them on: the two
+	 * that print to every visitor's browser console. A list here rather than in
+	 * the definitions, which are translated and so cannot be built this early.
+	 */
+	const DEFAULT_OFF = array( 'debug-log-user-role', 'debug-log-pricing' );
+
+	/**
+	 * The saved flags, read once per request.
+	 *
+	 * @var array|null
+	 */
+	private static $flags = null;
+
+	/**
 	 * Human labels for known dependencies.
 	 *
 	 * @var array
@@ -440,16 +460,55 @@ final class EPI_Feature_Registry {
 	}
 
 	/**
-	 * Whether a feature is switched on. Missing flag = on (default).
+	 * The saved flags, read once per request.
+	 *
+	 * Every feature switch lives in this one setting, so the many on/off checks
+	 * made while a page loads cost one read between them. The setting is
+	 * autoloaded, so on most requests that read is already in WordPress's
+	 * single load of settings.
+	 *
+	 * The first read after the update also switches the debug features off on a
+	 * site that had them on: they print to every visitor's console and were
+	 * only ever meant for a short look. Anybody who switches one back on keeps it.
+	 * That one write also moves a setting an older release saved without
+	 * autoload over to autoload.
+	 *
+	 * @return array
+	 */
+	private static function flags() {
+		if ( null !== self::$flags ) {
+			return self::$flags;
+		}
+
+		$saved = get_option( self::OPTION, array() );
+		$saved = is_array( $saved ) ? $saved : array();
+
+		if ( $saved && empty( $saved[ self::MIGRATED_KEY ] ) ) {
+			foreach ( self::DEFAULT_OFF as $id ) {
+				$saved[ $id ] = false;
+			}
+
+			$saved[ self::MIGRATED_KEY ] = true;
+			update_option( self::OPTION, $saved, true );
+		}
+
+		self::$flags = $saved;
+
+		return self::$flags;
+	}
+
+	/**
+	 * Whether a feature is switched on. A feature nobody has chosen for is on,
+	 * unless it is one of the debug features, which start off.
 	 *
 	 * @param string $id Feature id.
 	 * @return bool
 	 */
 	public static function is_enabled( $id ) {
-		$flags = get_option( self::OPTION, array() );
+		$flags = self::flags();
 
-		if ( ! is_array( $flags ) || ! array_key_exists( $id, $flags ) ) {
-			return true;
+		if ( ! array_key_exists( $id, $flags ) ) {
+			return ! in_array( $id, self::DEFAULT_OFF, true );
 		}
 
 		return ! empty( $flags[ $id ] );
@@ -532,6 +591,10 @@ final class EPI_Feature_Registry {
 			$flags[ $id ] = in_array( $id, $enabled_ids, true );
 		}
 
-		update_option( self::OPTION, $flags, false );
+		// Saving a choice settles the debug defaults: nothing is switched off behind anybody's back later.
+		$flags[ self::MIGRATED_KEY ] = true;
+
+		update_option( self::OPTION, $flags, true );
+		self::$flags = $flags;
 	}
 }

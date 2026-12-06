@@ -14,6 +14,54 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+/**
+ * Whether the fitting-instructions sheet for a SKU exists at the DAM.
+ *
+ * The answer is kept for a day (a few minutes when the DAM could not be
+ * reached), so a product page does not ask the DAM on every view.
+ *
+ * @param string $sku Product SKU.
+ * @return bool
+ */
+function epi_fitting_instructions_exist( $sku ) {
+	$key    = 'epi_fitting_' . md5( $sku );
+	$answer = get_transient( $key );
+
+	if ( 'yes' === $answer ) {
+		return true;
+	}
+
+	if ( 'no' === $answer ) {
+		return false;
+	}
+
+	$response = wp_remote_head( epi_fitting_instructions_url( $sku ) );
+
+	if ( is_wp_error( $response ) ) {
+		set_transient( $key, 'no', 5 * MINUTE_IN_SECONDS );
+		return false;
+	}
+
+	$code = (int) wp_remote_retrieve_response_code( $response );
+
+	set_transient( $key, 200 === $code ? 'yes' : 'no', $code >= 500 || 0 === $code ? 5 * MINUTE_IN_SECONDS : DAY_IN_SECONDS );
+
+	return 200 === $code;
+}
+
+/**
+ * Where a SKU's fitting-instructions sheet lives (SKU + "ins.pdf").
+ *
+ * @param string $sku Product SKU.
+ * @return string
+ */
+function epi_fitting_instructions_url( $sku ) {
+	return sprintf(
+		'https://dam.epim.online/forumlightingsolutions-fa30efa8-a381-454b-bacc-98b71331f5a2/Fitting%%20Instructions/%sins.pdf',
+		$sku
+	);
+}
+
 // === Dynamic Fitting Instructions Button Shortcode ===
 add_shortcode(
 	'fitting_instructions_button',
@@ -33,17 +81,12 @@ add_shortcode(
 			return '';
 		}
 
-		// build final URL (SKU + "ins.pdf")
-		$url = sprintf(
-			'https://dam.epim.online/forumlightingsolutions-fa30efa8-a381-454b-bacc-98b71331f5a2/Fitting%%20Instructions/%sins.pdf',
-			$sku
-		);
-
-		// check if the file exists remotely
-		$response = wp_remote_head( $url );
-		if ( is_wp_error( $response ) || wp_remote_retrieve_response_code( $response ) !== 200 ) {
+		// check if the file exists remotely (remembered for a day)
+		if ( ! epi_fitting_instructions_exist( $sku ) ) {
 			return ''; // donât render if file missing or unreachable
 		}
+
+		$url = epi_fitting_instructions_url( $sku );
 
 		// return Elementor-compatible button HTML (unchanged)
 		return '
