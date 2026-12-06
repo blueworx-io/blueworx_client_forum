@@ -166,6 +166,8 @@ final class EPI_Image_Cache {
 		// visitors do not start WordPress on every page just to check it. The off switch takes
 		// up to a day to reach them.
 		header( 'Cache-Control: max-age=86400' );
+		// Kept as WordPress's own start-up sends it, so a worker answered early behaves the same.
+		header( 'Expires: Wed, 11 Jan 1984 05:00:00 GMT' );
 		// Lets a script under /wp-admin/ look after the whole site.
 		header( 'Service-Worker-Allowed: /' );
 
