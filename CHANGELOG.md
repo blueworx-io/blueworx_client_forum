@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.26.0]
+
+### Changed
+- The two debug features, "Log user role" and "Log product pricing", are off
+  unless somebody switches them on. Sites that had them on are switched off
+  once, on the first page after the update; switching one back on is kept.
+- The ePim image worker script is answered as soon as the plugin loads, before
+  the plugins loaded after it, the theme and WordPress's start-up. It is still
+  served from the same address, with the same off switch and site-wide scope,
+  which a plain file cannot give without server settings.
+- A product's fitting-instructions sheet is looked up at ePim once a day (a few
+  minutes if ePim could not be reached) instead of on every product page view.
+- The feature switches are read once per page and stored as an autoloaded
+  setting, so they come with WordPress's single load of settings. Existing
+  sites are moved over by the first page after the update.
+- Trade and admin prices come from one short list of roles instead of a chain
+  of checks, and no longer build the whole product record to read the regular
+  price. Prices are unchanged.
+
 ## [1.25.0]
 
 ### Changed

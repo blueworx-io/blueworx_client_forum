@@ -50,6 +50,10 @@ function epi_test_declare_woo_stand_ins() {
 			$this->props['regular_price'] = $price;
 		}
 
+		public function get_regular_price( $context = 'view' ) {
+			return $this->props['regular_price'];
+		}
+
 		public function get_data() {
 			return array( 'regular_price' => $this->props['regular_price'] );
 		}

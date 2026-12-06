@@ -27,6 +27,24 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 add_filter( 'woocommerce_product_get_price', 'epi_role_based_price', 10, 2 );
 add_filter( 'woocommerce_product_variation_get_price', 'epi_role_based_price', 10, 2 );
+/**
+ * What each pricing role pays, in the order they are checked: the share of
+ * the regular price and the uplift on top of it, or 'attribute' for the
+ * product's "ECD-special-prices" price.
+ *
+ * @return array<string, array<int, float>|string>
+ */
+function epi_role_price_rules() {
+	return array(
+		'administrator'    => array( 0.40, 1.0 ),
+		'shop_manager'     => 'attribute',
+		'price_customer_1' => array( 0.40, 1.0 ),
+		'price_customer_2' => array( 0.45, 1.0 ),
+		'price_customer_3' => array( 0.40, 1.17 ),
+		'price_customer_4' => 'attribute',
+	);
+}
+
 function epi_role_based_price( $price, $product ) {
 	if ( ! $product instanceof WC_Product ) {
 		return $price;
@@ -38,44 +56,22 @@ function epi_role_based_price( $price, $product ) {
 	if ( ! $user || ! $user->ID ) {
 		return $price;
 	}
-	$roles      = (array) $user->roles;
-	$data       = $product->get_data();
-	$base_price = isset( $data['regular_price'] ) && $data['regular_price'] !== ''
-		? (float) $data['regular_price']
-		: 0.0;
+	$base_price = (float) $product->get_regular_price( 'edit' );
 	if ( $base_price <= 0 ) {
 		return $base_price;
 	}
-	// Admins see the 60% trade price, the same as price_customer_1.
-	if ( in_array( 'administrator', $roles, true ) ) {
-		return $base_price * 0.40;
+	// The first role the user holds that has a rule; everyone else pays the regular price.
+	$rules = epi_role_price_rules();
+	$match = array_intersect( array_keys( $rules ), (array) $user->roles );
+	if ( ! $match ) {
+		return $base_price;
 	}
-	// Shop managers â price_customer_4 attribute price, fallback to price_customer_1
-	if ( in_array( 'shop_manager', $roles, true ) ) {
+	$rule = $rules[ reset( $match ) ];
+	if ( 'attribute' === $rule ) {
 		$attribute_price = epi_get_attribute_price( $product, 'ECD-special-prices' );
-		if ( $attribute_price !== null ) {
-			return $attribute_price;
-		}
-		return $base_price * 0.40;
+		return null !== $attribute_price ? $attribute_price : $base_price * 0.40;
 	}
-	if ( in_array( 'price_customer_1', $roles, true ) ) {
-		return $base_price * 0.40;
-	}
-	if ( in_array( 'price_customer_2', $roles, true ) ) {
-		return $base_price * 0.45;
-	}
-	if ( in_array( 'price_customer_3', $roles, true ) ) {
-		return $base_price * 0.40 * 1.17;
-	}
-	if ( in_array( 'price_customer_4', $roles, true ) ) {
-		$attribute_price = epi_get_attribute_price( $product, 'ECD-special-prices' );
-		if ( $attribute_price !== null ) {
-			return $attribute_price;
-		}
-		return $base_price * 0.40;
-	}
-	// Everyone else
-	return $base_price;
+	return $base_price * $rule[0] * $rule[1];
 }
 /**
  * Helper: retrieve the fixed price from a global taxonomy product attribute.
