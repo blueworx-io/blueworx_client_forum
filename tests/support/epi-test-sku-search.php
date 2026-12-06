@@ -121,7 +121,7 @@ add_filter(
 			// joined by OR, in any case): any other alternative could match without a
 			// prefix and let the whole table be read. Quoted text is matched whole, so a
 			// bracket or OR inside a typed code is not mistaken for SQL.
-			$alt     = 'l\.sku\s+LIKE\s+\'[^%\'](?:[^\'\\\\]|\\\\.)*\'';
+			$alt     = 'l\.sku\s+LIKE\s+\'(?:\\\\.|[^%_\'\\\\])(?:[^\'\\\\]|\\\\.)*\'';
 			$indexed = (bool) preg_match( '~WHERE\s*\(\s*' . $alt . '(?:\s+OR\s+' . $alt . ')*\s*\)\s*AND~i', $plain );
 			$key             = $indexed ? 'epi_test_lookup_indexed' : 'epi_test_lookup_unindexed';
 			$GLOBALS[ $key ] = ( $GLOBALS[ $key ] ?? 0 ) + 1;
