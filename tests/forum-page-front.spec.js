@@ -192,6 +192,12 @@ test('the range shows a product picked by SKU', async ({ page }) => {
 const SUPPORT_DIR = path.resolve(__dirname, 'support');
 const MU_DIR = path.resolve(__dirname, '..', '.wp-test', 'wp', 'wp-content', 'mu-plugins');
 
+// The SKU lookup stand-in is this file's own: take it out again so later specs
+// run without it, as tests/epim-image-cache.spec.js does with its file.
+test.afterAll(() => {
+  fs.rmSync(path.join(MU_DIR, 'epi-test-range-products.php'), { force: true });
+});
+
 test('the range shows the ePim picture of a product switched to ePim pictures', async ({ page }) => {
   fs.mkdirSync(MU_DIR, { recursive: true });
   for (const file of [
