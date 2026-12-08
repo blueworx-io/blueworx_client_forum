@@ -20,6 +20,7 @@ function epi_test_declare_woo_stand_ins() {
 	// phpcs:disable Generic.Files.OneObjectStructurePerFile.MultipleFound, Generic.Classes.OpeningBraceSameLine
 	class WC_Product {
 		private $props = array(
+			'id'            => 0,
 			'image_id'      => 0,
 			'name'          => '',
 			'regular_price' => '',
@@ -27,7 +28,34 @@ function epi_test_declare_woo_stand_ins() {
 		);
 
 		public function get_id() {
-			return 0;
+			return $this->props['id'];
+		}
+
+		public function set_id( $id ) {
+			$this->props['id'] = (int) $id;
+		}
+
+		public function get_name() {
+			return $this->props['name'];
+		}
+
+		public function get_permalink() {
+			return get_permalink( $this->props['id'] );
+		}
+
+		/**
+		 * The picture markup, asked for the way WooCommerce asks: the media
+		 * library's picture, then every filter that may swap it (the plugin's
+		 * ePim one is among them).
+		 */
+		public function get_image( $size = 'woocommerce_thumbnail', $attr = array(), $placeholder = true ) {
+			$image = $this->props['image_id'] ? wp_get_attachment_image( $this->props['image_id'], $size, false, $attr ) : '';
+
+			if ( ! $image && $placeholder ) {
+				$image = '<img src="data:," class="woocommerce-placeholder" alt="Placeholder" />';
+			}
+
+			return apply_filters( 'woocommerce_product_get_image', $image, $this, $size, $attr, $placeholder, $image );
 		}
 
 		public function set_image_id( $id ) {
