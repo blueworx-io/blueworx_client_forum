@@ -185,6 +185,70 @@ test('the range shows a product picked by SKU', async ({ page }) => {
   }
 });
 
+// Forum's photos are ePim pictures: a product's image id is an ePim picture
+// number, not a media library item. The range must ask the product for its
+// picture, which is what shows the ePim one. The harness has no WooCommerce, so
+// test-only mu-plugins (tests/support/) stand in a page for the product.
+const SUPPORT_DIR = path.resolve(__dirname, 'support');
+const MU_DIR = path.resolve(__dirname, '..', '.wp-test', 'wp', 'wp-content', 'mu-plugins');
+
+// The SKU lookup stand-in is this file's own: take it out again so later specs
+// run without it, as tests/epim-image-cache.spec.js does with its file.
+test.afterAll(() => {
+  fs.rmSync(path.join(MU_DIR, 'epi-test-range-products.php'), { force: true });
+});
+
+test('the range shows the ePim picture of a product switched to ePim pictures', async ({ page }) => {
+  fs.mkdirSync(MU_DIR, { recursive: true });
+  for (const file of [
+    'epi-test-woo-stand-in.php',
+    'epi-test-gallery-meta.php',
+    'epi-test-range-products.php',
+  ]) {
+    fs.copyFileSync(path.join(SUPPORT_DIR, file), path.join(MU_DIR, file));
+  }
+
+  await loginAsAdmin(page);
+  const nonce = await page.evaluate(() =>
+    fetch('/wp-admin/admin-ajax.php?action=rest-nonce', { credentials: 'same-origin' }).then((r) =>
+      r.text()
+    )
+  );
+
+  // The stand-ins only fill in where WooCommerce is missing.
+  const woo = await page.request.get('/wp-json/wc/v3/products', { headers: { 'X-WP-Nonce': nonce } });
+  test.skip(woo.status() !== 404, 'WooCommerce is installed here; the stand-in product is not used');
+
+  const sku = `EPI-EPIM-${Date.now()}`;
+  const pictureId = 4242424;
+  const product = await page.request.post('/wp-json/wp/v2/pages', {
+    headers: { 'X-WP-Nonce': nonce },
+    data: {
+      title: 'Kinetic ePim product',
+      status: 'publish',
+      meta: { _epi_test_sku: sku, _epim_pictures: '1', _thumbnail_id: String(pictureId) },
+    },
+  });
+  expect(product.ok(), `product page: ${product.status()}`).toBeTruthy();
+
+  const id = await newForumPage(page, 'Range with ePim pictures');
+  await page.locator('.bw-tabs').getByText('Products').click();
+  await addRepeaterRow(page, 'range_products');
+  const row = repeater(page, 'range_products');
+  await row.locator('input[type="text"]').nth(0).fill(sku);
+  await row.locator('input[type="text"]').nth(1).fill('Single circuit on, off and pair');
+  await saveEditor(page, expect);
+
+  await page.goto(`/?p=${id}&post_type=forum_page`);
+  const card = page.locator('#range .epi-forum-page__product').first();
+  await expect(card).toContainText('Kinetic ePim product');
+  const image = card.locator('.epi-forum-page__productimage img');
+  await expect(image).toHaveCount(1);
+  // The picture is ePim's: the browser may swap its address for the fallback
+  // when ePim is out of reach, so the plugin's own mark is what is checked.
+  await expect(image).toHaveClass(/epi-epim-image/);
+});
+
 test('with no receivers listed, the receiver table is left out', async ({ page }) => {
   await loginAsAdmin(page);
   const id = await newForumPage(page, 'No receivers');

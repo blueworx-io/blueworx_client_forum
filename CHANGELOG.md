@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.26.1]
+
+### Fixed
+- Product photos show again in the range section of forum pages, such as the
+  Kinetic page.
+
 ## [1.26.0]
 
 ### Changed

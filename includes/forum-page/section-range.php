@@ -45,7 +45,9 @@ foreach ( $epi_rows as $epi_row ) {
 		'blurb' => $epi_blurb,
 		'name'  => $epi_product ? $epi_product->get_name() : '',
 		'url'   => $epi_product ? $epi_product->get_permalink() : '',
-		'image' => $epi_product ? (int) $epi_product->get_image_id() : 0,
+		// Asked of the product, not the media library: an ePim picture is not in
+		// the media library, and only the product's own image call shows it.
+		'image' => $epi_product && $epi_product->get_image_id() ? $epi_product->get_image( 'medium_large' ) : '',
 	);
 }
 ?>
@@ -63,7 +65,7 @@ foreach ( $epi_rows as $epi_row ) {
 				<li class="epi-forum-page__product">
 					<div class="epi-forum-page__productimage">
 						<?php if ( $epi_item['image'] ) : ?>
-							<?php echo wp_get_attachment_image( $epi_item['image'], 'medium_large' ); ?>
+							<?php echo $epi_item['image']; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- WooCommerce's own image markup. ?>
 						<?php else : ?>
 							<span class="epi-forum-page__label"><?php esc_html_e( 'Product', 'blueworx_client_forum' ); ?></span>
 						<?php endif; ?>
