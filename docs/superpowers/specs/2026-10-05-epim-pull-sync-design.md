@@ -76,7 +76,7 @@ ends up the same either way; the pull is switched to own pictures only once the 
 | `IsArchived`, `IsApprovedForPublishing` | post status | Live: publish. Otherwise: draft |
 | `ProductCategoryIds` | `product_cat` terms | Replaces the product's categories. IDs not in the Categories list are ignored. If none map, categories are left alone |
 | `AttributeValues` | `_product_attributes` (custom, visible) | Key `sanitize_title(AttributeHeaderName)`, name as sent, one value, position in order sent; empty values skipped. Attributes ePim does not mention are left alone, so the push's extra ones do not flip-flop during the transition |
-| `PictureIdsGrouped.Image` | `_thumbnail_id` (first), `_product_image_gallery` (rest) | Only while "Set product pictures from ePim" is on. Falls back to `PictureIds` minus Logo and Datasheet IDs when the group is missing |
+| `PictureIdsGrouped`: `Lifestyle Image`, `Image`, `Technical Drawing`, in that order | `_thumbnail_id` (first), `_product_image_gallery` (rest) | Only while "Set product pictures from ePim" is on. Pictures in no group stand in for `Image` when it is missing |
 | pull time | meta `_epim_synced_at` | UTC |
 
 Not written: short description, GTIN, weight and dimensions, stock, slug, SEO, Elementor data.
