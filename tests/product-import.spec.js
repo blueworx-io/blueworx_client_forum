@@ -481,7 +481,8 @@ test('a name with an ampersand is stored the same way every run', async ({ page 
   expect(added.action).toBe('added');
   const product = await api(page, 'GET', '/product/TEST-1001');
   expect(product.title).toBe('Switch &amp; Receiver');
-  expect(product.content).toBe('Fish &amp; chips x');
+  // WordPress 7.2 drops a script's contents along with its tags; older versions keep the text.
+  expect(['Fish &amp; chips x', 'Fish &amp; chips ']).toContain(product.content);
   expect((await applyRaw(page, { ...RAW_A, Name: 'Switch & Receiver', SKU_Text: 'Fish & chips <script>x</script>' })).action).toBe('unchanged');
 });
 
