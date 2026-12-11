@@ -4,7 +4,7 @@ Tags: woocommerce, elementor, product gallery, product images, site functionalit
 Requires at least: 6.0
 Tested up to: 6.8
 Requires PHP: 7.4
-Stable tag: 1.26.1
+Stable tag: 1.27.0
 License: GPLv2 or later
 
 Site functionality plugin for Forum Lighting: one control centre to switch the WooCommerce gallery, metadata, pricing and more on or off.
@@ -41,6 +41,9 @@ be placed anywhere with [forum_product_gallery].
    category. Save.
 
 == Changelog ==
+
+= 1.27.0 =
+* Product pictures now come from three ePim types, always in this order: Lifestyle Image, Image, Technical Drawing. Products that only use Image look the same as before.
 
 = 1.26.1 =
 * Product photos show again in the range section of forum pages, such as the Kinetic page.

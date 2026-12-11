@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.27.0]
+
+### Added
+- Product pictures now come from three ePim types, always in this order:
+  Lifestyle Image, Image, Technical Drawing. Products that only use Image look
+  the same as before.
+
 ## [1.26.1]
 
 ### Fixed

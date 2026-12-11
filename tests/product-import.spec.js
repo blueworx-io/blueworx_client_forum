@@ -121,6 +121,38 @@ test('an ePim record maps to the product fields', async ({ page }) => {
   expect(grouped.price).toBe('');
 });
 
+// The groups are sent in another order on purpose: the site's order is fixed.
+test('pictures are ordered lifestyle, then image, then technical drawing, whatever order ePim sends them in', async ({ page }) => {
+  const mapped = await api(page, 'POST', '/map', {
+    raw: {
+      Id: 9,
+      SKU: 'CZ-25145-BLK',
+      PictureIds: [1, 2, 3, 4, 5, 6, 7, 8],
+      PictureIdsGrouped: {
+        Image: [3, 4],
+        Logo: [6],
+        'Technical Drawing': [5],
+        'Installation Guides': [7],
+        'Datasheet Image': [8],
+        'Lifestyle Image': [2, 1],
+      },
+    },
+  });
+  expect(mapped.image_ids).toEqual([2, 1, 3, 4, 5]);
+});
+
+test('pictures in no group take the place of a missing image group', async ({ page }) => {
+  const mapped = await api(page, 'POST', '/map', {
+    raw: {
+      Id: 10,
+      SKU: 'X',
+      PictureIds: [1, 2, 3, 4],
+      PictureIdsGrouped: { 'Technical Drawing': [1], Logo: [2], 'Lifestyle Image': [4] },
+    },
+  });
+  expect(mapped.image_ids).toEqual([4, 3, 1]);
+});
+
 test('categories arrive as a hierarchy and are not duplicated', async ({ page }) => {
   // A category the site already has, by name, is reused rather than doubled.
   await api(page, 'POST', '/category', { name: 'Decorative' });
@@ -389,6 +421,13 @@ test('the cart shows ePim pictures for a product the pull has switched, and leav
   ]);
 });
 
+test('moving pictures to their own ePim types makes the lifestyle picture the main one', async ({ page }) => {
+  await applyRaw(page, RAW_A, true);
+  const moved = { ...RAW_A, PictureIdsGrouped: { Image: [12], Logo: [14], 'Technical Drawing': [11], 'Lifestyle Image': [13] } };
+  expect((await applyRaw(page, moved, true)).action).toBe('updated');
+  expect(await api(page, 'GET', '/product/TEST-1001')).toMatchObject({ thumbnail: '13', gallery: '12,11' });
+});
+
 // WooCommerce's product edit screen removes any gallery picture it cannot find
 // in the media library, just by being opened. ePim picture numbers are not
 // media library items, so a switched product must be shielded from that.
@@ -442,7 +481,8 @@ test('a name with an ampersand is stored the same way every run', async ({ page 
   expect(added.action).toBe('added');
   const product = await api(page, 'GET', '/product/TEST-1001');
   expect(product.title).toBe('Switch &amp; Receiver');
-  expect(product.content).toBe('Fish &amp; chips x');
+  // WordPress 7.2 drops a script's contents along with its tags; older versions keep the text.
+  expect(['Fish &amp; chips x', 'Fish &amp; chips ']).toContain(product.content);
   expect((await applyRaw(page, { ...RAW_A, Name: 'Switch & Receiver', SKU_Text: 'Fish & chips <script>x</script>' })).action).toBe('unchanged');
 });
 
