@@ -16,6 +16,13 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class EPI_Pull_Mapper {
 
 	/**
+	 * The ePim picture types shown on a product, in the order they are shown.
+	 * Names are exactly as ePim sends them. Any other type (logo, datasheet,
+	 * installation guide) is left out.
+	 */
+	const PICTURE_TYPES = array( 'Lifestyle Image', 'Image', 'Technical Drawing' );
+
+	/**
 	 * Map a record as ePim sends it.
 	 *
 	 * @param array $raw One entry of a Variations response.
@@ -41,8 +48,8 @@ final class EPI_Pull_Mapper {
 	}
 
 	/**
-	 * The product photos, main image first. The "Image" group when ePim sends
-	 * one; otherwise every picture that is not in another group (logo, datasheet).
+	 * The product pictures, main image first: each shown type in turn, in ePim's
+	 * order within it. With no "Image" group, pictures in no group stand in for it.
 	 *
 	 * @param array $raw The record.
 	 * @return int[]
@@ -50,15 +57,23 @@ final class EPI_Pull_Mapper {
 	private static function images( array $raw ) {
 		$grouped = isset( $raw['PictureIdsGrouped'] ) && is_array( $raw['PictureIdsGrouped'] ) ? $raw['PictureIdsGrouped'] : array();
 
-		if ( ! empty( $grouped['Image'] ) && is_array( $grouped['Image'] ) ) {
-			return self::ids( $grouped['Image'] );
+		if ( empty( $grouped['Image'] ) || ! is_array( $grouped['Image'] ) ) {
+			$ungrouped = isset( $raw['PictureIds'] ) && is_array( $raw['PictureIds'] ) ? $raw['PictureIds'] : array();
+
+			foreach ( $grouped as $ids ) {
+				if ( is_array( $ids ) ) {
+					$ungrouped = array_diff( $ungrouped, $ids );
+				}
+			}
+
+			$grouped['Image'] = $ungrouped;
 		}
 
-		$images = isset( $raw['PictureIds'] ) && is_array( $raw['PictureIds'] ) ? $raw['PictureIds'] : array();
+		$images = array();
 
-		foreach ( $grouped as $group => $ids ) {
-			if ( 'Image' !== $group && is_array( $ids ) ) {
-				$images = array_diff( $images, $ids );
+		foreach ( self::PICTURE_TYPES as $type ) {
+			if ( ! empty( $grouped[ $type ] ) && is_array( $grouped[ $type ] ) ) {
+				$images = array_merge( $images, array_values( $grouped[ $type ] ) );
 			}
 		}
 
